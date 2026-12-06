@@ -1,0 +1,22 @@
+-- SPDX-License-Identifier: CC-BY-SA-3.0
+-- Derived from the Employees Sample Database schema
+-- (Copyright (C) 2007,2008, MySQL AB; schema: Giuseppe Maxia),
+-- as obtained from CTU Employee (by Jan Motl), 2026-12-04.
+-- License: CC BY-SA 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/
+-- See NOTICE.md for attribution and the modification history.
+-- Modification: table charset/collation changed from utf8mb3/utf8mb3_general_ci
+-- to utf8mb4/utf8mb4_unicode_ci (2026-12-06). Other definitions follow the original DDL.
+
+-- +goose Up
+CREATE TABLE `titles` (
+  `emp_no` int(11) NOT NULL,
+  `title` varchar(50) NOT NULL,
+  `from_date` date NOT NULL,
+  `to_date` date DEFAULT NULL,
+  PRIMARY KEY (`emp_no`,`title`,`from_date`),
+  KEY `titles_emp_no` (`emp_no`),
+  CONSTRAINT `titles_ibfk_1` FOREIGN KEY (`emp_no`) REFERENCES `employees` (`emp_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;
+
+-- +goose Down
+DROP TABLE `titles`;
