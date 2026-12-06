@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MIT
+# Docker Compose definition for the SQL Server edition of the shared employee DB.
+# Standalone: used via the repository Taskfile.
+# Submodule: include this file from the application's compose.yaml.
+# Relative paths below resolve against this file's directory.
+#
+# Microsoft supports SQL Server containers on x86-64 Linux hosts only.
+# This file has NOT been executed on a supported host yet (see README).
+# MSSQL_ACCEPT_EULA=Y must be set by the user (accepts the SQL Server EULA).
+name: sample-db-employee
+
+x-sqlserver-image: &sqlserver-image
+  image: ${DB_IMAGE:-mcr.microsoft.com/mssql/server:latest}
+  platform: linux/amd64
+
+services:
+  employee-db:
+    <<: *sqlserver-image
+    environment:
+      ACCEPT_EULA: ${MSSQL_ACCEPT_EULA:?MSSQL_ACCEPT_EULA=Y is required to accept the SQL Server EULA}
+      MSSQL_PID: ${MSSQL_PID:-Developer}
+      MSSQL_SA_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD (SA password) is required}
+    ports:
+      - "${DB_HOST_BIND:-127.0.0.1}:${DB_PORT:-1433}:1433"
+    volumes:
+      - employee-db-sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -Q 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 30s
+
+  # One-shot: create the database, login and user (idempotent).
+  # db:start runs it automatically when this service exists.
+  employee-db-init:
+    <<: *sqlserver-image
+    profiles: ["tools"]
+    depends_on:
+      employee-db:
+        condition: service_healthy
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd"]
+    command: ["-C", "-S", "employee-db", "-U", "sa", "-b", "-i", "/init/init.sql"]
+    environment:
+      SQLCMDPASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD (SA password) is required}
+      DB_NAME: ${DB_NAME:-employee}
+      DB_USER: ${DB_USER:-employee}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - ./sqlserver-init.sql:/init/init.sql:ro
+
+  employee-db-migrate:
+    image: ${GOOSE_IMAGE:-ghcr.io/pressly/goose:v3.30.2}
+    profiles: ["tools"]
+    depends_on:
+      employee-db:
+        condition: service_healthy
+    environment:
+      GOOSE_DRIVER: mssql
+      GOOSE_DBSTRING: "sqlserver://${DB_USER:-employee}:${DB_PASSWORD:?DB_PASSWORD is required}@employee-db:1433?database=${DB_NAME:-employee}&TrustServerCertificate=true"
+      GOOSE_MIGRATION_DIR: /migrations
+    volumes:
+      - ../migrations/sqlserver:/migrations:ro
+      - ../seeds/sqlserver:/seeds:ro
+
+volumes:
+  employee-db-sqlserver-data:
