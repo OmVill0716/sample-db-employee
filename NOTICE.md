@@ -59,7 +59,34 @@ Jan Motl and Oliver Schulte, The CTU Prague Relational Learning Repository (2024
 
 ## 改変方針・履歴
 
-日本向けの架空データに加工する予定。実際に変更した項目、変更日、担当者・生成方法、スキーマ変更の有無を実装側で記録する。2026-12-06 初期構成時点では未加工・データ未収録。AI生成した氏名等は実在人物との一致を意図しない。原典の権利表示・免責表示を維持し、公式製品や著作者の承認を示唆しない。
+日本向けの架空データに加工する。実際に変更した項目、変更日、担当者・生成方法、スキーマ変更の有無を以下に記録する。AI生成した氏名等は実在人物との一致を意図しない。原典の権利表示・免責表示を維持し、公式製品や著作者の承認を示唆しない。
+
+### スキーマの改変（2026-12-06、`migrations/mariadb/`）
+
+- 6テーブルの文字セット・照合順序を utf8mb3 / utf8mb3_general_ci から utf8mb4 / utf8mb4_unicode_ci に変更。
+- テーブル名、カラム名・型・NULL可否・DEFAULT、主キー、インデックス、外部キー（制約名を含む。`dept_emp` の同一内容の外部キー2本も含む）、ROW_FORMAT の明示有無は元DDLのまま。AUTO_INCREMENT・CASCADE等の追加なし。
+- 作成順序を依存関係順（employees → departments → dept_emp → dept_manager → titles → salaries）に変更。元ダンプは外部キーチェック無効化のうえ別順序で作成している。
+
+### DB別スキーマへの移植（2026-12-06）
+
+上記 MariaDB 版を基準に、カラム名・NULL可否・DEFAULT・主キー列・インデックス名・外部キー（制約名、`dept_emp` の同一内容の2本を含む）を維持して移植した。AUTO_INCREMENT・CASCADE等の追加なし。
+
+- `migrations/mysql/`: MariaDB 版と同じ DDL。
+- `migrations/postgres/`: `int(11)`→`integer`、`enum('M','F')`→`char(1)` と CHECK 制約 `employees_gender_check`、テーブル内 `KEY`→同名の `CREATE INDEX`、MariaDB 固有のテーブルオプション（ENGINE・CHARSET・COLLATE・ROW_FORMAT）を削除。主キー制約名は PostgreSQL 既定（`<table>_pkey`）。
+- `migrations/sqlserver/`: `int(11)`→`int`、`varchar(n)`→`nvarchar(n)`、`enum('M','F')`→`char(1)` と CHECK 制約 `employees_gender_check`、テーブル内 `KEY`→同名の `CREATE INDEX`、主キー制約名 `<table>_pkey`、MariaDB 固有のテーブルオプションを削除。実機未検証。
+
+### データの改変（2026-12-06、`seeds/<engine>/`、`scripts/generate_seed.py` で生成）
+
+元ダンプ（SHA-256 `485e86a6ba2dcf290a2c54a87cc3d9b7627bd4b3ed8b00b42c0673916be4ea34`）から生成。
+
+- 4つの DB（mariadb / mysql / postgres / sqlserver）向けに同一データを各方言の SQL で出力する。各ファイルの Down は、そのファイルで投入した主キーの行だけを削除する。
+- 抽出: 部署管理者（dept_manager に登場する）24人と、それ以外の従業員のうち emp_no 昇順の先頭76人、計100人。抽出した従業員の所属・管理者・役職・給与の履歴は全件。departments は9件全件。計1,562行（employees 100、departments 9、dept_emp 107、dept_manager 24、titles 168、salaries 1,154）。
+- emp_no・dept_no・gender は元の値のまま。
+- first_name・last_name: 元の氏名を使わず、スクリプト内の一般的な日本の姓・名リスト（AI作成）から emp_no 順に決定的に割当てた架空の氏名（漢字・ひらがな）。名は gender 別のリストから選ぶ。同姓同名なし。
+- dept_name: 日本語に置換（Marketing→マーケティング部、Finance→経理部、Human Resources→人事部、Production→製造部、Development→開発部、Quality Management→品質管理部、Sales→営業部、Research→研究部、Customer Service→カスタマーサービス部）。
+- title: 日本語に1対1で置換（Staff→一般社員、Senior Staff→主任、Assistant Engineer→アシスタントエンジニア、Engineer→エンジニア、Senior Engineer→シニアエンジニア、Technique Leader→テクニカルリーダー、Manager→部長）。主キー重複なし。
+- salary: 元の値×100。年額・日本円として扱う（元データの単位は未定義であり、この解釈は本リポジトリの設定）。
+- 日付: 全日付を+24年シフト。`9999-01-01` は変更しない。期間の長さ・前後関係は保持。
 
 ## 実装リポジトリへの転記用表示例
 
@@ -79,7 +106,11 @@ The CTU Prague Relational Learning Repository,
 https://arxiv.org/abs/1511.03086
 Upstream license: CC BY-SA 3.0 Unported
 https://creativecommons.org/licenses/by-sa/3.0/
-Modifications: [record actual changes and dates before distribution]
+Modifications (2026-12-06): charset/collation changed to utf8mb4 /
+utf8mb4_unicode_ci; schema ported to MySQL, PostgreSQL and SQL Server
+dialects; subset of 100 employees; fictional Japanese names;
+department names and titles translated into Japanese; salary x100
+(annual JPY); all dates shifted by +24 years (except 9999-01-01).
 Synthetic data; resemblance to real persons is coincidental.
 ```
 
@@ -90,3 +121,6 @@ Synthetic data; resemblance to real persons is coincidental.
 | 日付 | 変更内容 | 担当 |
 | --- | --- | --- |
 | 2026-12-06 | 初期資料・ライセンス構成のみ作成。スキーマ・データの変更なし。 | OmVill0716 / ChatGPT |
+| 2026-12-06 | MariaDB向けスキーマ（6テーブル、utf8mb4_unicode_ci）と日本向け架空テストデータ（100人・1,562行）を追加。Taskfile・Docker Compose・goose による構築手順を追加。改変内容は上記のとおり。 | OmVill0716 / Claude Code |
+| 2026-12-06 | seed の Down を全件削除から「投入した主キーの行のみ削除」に変更（データ値の変更なし）。 | OmVill0716 / 別セッションのAI担当 |
+| 2026-12-06 | MySQL・PostgreSQL・SQL Server 向けのスキーマ移植と seed（同一データ・各方言）を追加。MySQL・PostgreSQL は実行検証済み、SQL Server は静的検証のみ（実機未検証）。 | OmVill0716 / Claude Code |

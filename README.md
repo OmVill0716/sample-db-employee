@@ -1,16 +1,192 @@
 # Sample DB — Employee
 
-言語・フレームワーク非依存の従業員管理システム向け共通データベース。CTU Employee を基に日本向けの架空テストデータを整備する予定です。単独利用および Git Submodule による再利用を想定します。
+言語・フレームワーク非依存の従業員管理システム向け共通データベース。CTU Employee を基にした日本向けの架空テストデータ（従業員100人）と、スキーマのマイグレーションを提供します。単独利用と Git Submodule による再利用ができます。
 
-## ライセンス
+| DB_ENGINE | 状態 | 検証したイメージ（2026-12-06、`:latest` の実体） |
+| --- | --- | --- |
+| `mariadb` | **実行検証済み** | MariaDB 13.1.2 `mariadb@sha256:396c449ce655b679f6abca2ecbcf7c2dfe1df233b3f22d83f2db17d5fcd1006c` |
+| `mysql` | **実行検証済み** | MySQL 26.10.0 `mysql@sha256:144d9b5b956be348519c6f034d80eb62757c737a5b8991fb4e49bb941b28939d` |
+| `postgres` | **実行検証済み** | PostgreSQL 19.0 `postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e` |
+| `sqlserver` | **静的検証のみ・実機未検証** | 設定上 `mcr.microsoft.com/mssql/server:latest`（SQL Server 17.0、amd64 専用、`sha256:05644dad…dca9d9`）。起動・マイグレーション・seed は一度も実行していない |
 
-- 原典由来のスキーマ・データおよび改変物: CC BY-SA 3.0 Unported
-- 独立した自作コード・ドキュメント: MIT
+- 操作入口: [Task](https://taskfile.dev/)（`task db:*`）
+- 実行環境: Docker Compose（DB とマイグレーターをコンテナで実行）
+- マイグレーター: [goose](https://github.com/pressly/goose) 公式コンテナ `ghcr.io/pressly/goose:v3.30.2`（SQL の Up/Down）
+
+## 必要なツール
+
+- Docker（Compose v2 以降。`include` を使う Submodule 利用には Compose 2.20 以降）
+- Go Task v3（Task 自体の利用に Go SDK は不要）
+- SQL Server を使う場合: Microsoft がサポートする **x86-64 Linux ホスト**。arm64（Apple Silicon 等）はエミュレーションを含めサポート対象外
+
+検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。
+
+## 構成
+
+```text
+Taskfile.yml              単独利用の入口（.env を読み込み taskfiles/db.yml を include）
+taskfiles/db.yml          共通タスク定義（Submodule 利用時はアプリ側から include）
+compose/<engine>.yaml     DB別の Compose（employee-db / employee-db-migrate、sqlserver は employee-db-init も）
+compose/sqlserver-init.sql  SQL Server のDB・ログイン・ユーザー作成（sqlcmd で実行）
+migrations/<engine>/      スキーマ（goose SQL、履歴管理あり）
+seeds/<engine>/           日本向け架空テストデータ（goose SQL、履歴管理なし。生成物）
+scripts/generate_seed.py  元ダンプから seeds/ の4方言を再生成するスクリプト（保守者用）
+.env.example              設定例（.env にコピーして使う。.env はコミットしない）
+```
+
+`<engine>` は `mariadb`、`mysql`、`postgres`、`sqlserver`。
+
+## セットアップ（単独利用）
+
+```sh
+cp .env.example .env      # DB_ENGINE、DB_PASSWORD、DB_ROOT_PASSWORD を設定する
+task db:start             # DB を起動し、ヘルスチェック成功まで待つ
+task db:migrate           # スキーマを作成（6テーブル）
+task db:seed              # 日本向け架空テストデータを投入（1,562行）
+task db:status            # コンテナ状態・イメージ実体・マイグレーション履歴を確認
+```
+
+接続先（既定）: `127.0.0.1` の 3306（mariadb / mysql）、5432（postgres）、1433（sqlserver）。DB `employee`、ユーザー `employee`、パスワードは `.env` の `DB_PASSWORD`。
+
+## `.env`
+
+| 変数 | 既定値 | 説明 |
+| --- | --- | --- |
+| `DB_ENGINE` | `mariadb` | DB 種別。`compose/<DB_ENGINE>.yaml`・`migrations/<DB_ENGINE>/`・`seeds/<DB_ENGINE>/` に対応。シェル環境変数で上書き可（例: `DB_ENGINE=postgres task db:start`） |
+| `DB_IMAGE` | 選択DBの `:latest` | DB イメージ。未設定または空なら `mariadb:latest` / `mysql:latest` / `postgres:latest` / `mcr.microsoft.com/mssql/server:latest`。再現性が必要ならタグを固定する。選択DBと異なる製品のイメージを指定しないこと |
+| `DB_NAME` / `DB_USER` | `employee` | DB 名・アプリ用ユーザー |
+| `DB_PASSWORD` | （必須） | アプリ用ユーザーのパスワード。postgres / sqlserver では接続URLに入るため `@ : / ? # % '` を含めない。sqlserver ではパスワード要件（8文字以上・3種類以上の文字種）を満たす |
+| `DB_ROOT_PASSWORD` | mariadb / mysql / sqlserver で必須 | mariadb / mysql は root、sqlserver は SA のパスワード。postgres では未使用 |
+| `DB_HOST_BIND` / `DB_PORT` | `127.0.0.1` / DB別 | ホスト側の公開先。`DB_PORT` が空なら 3306 / 5432 / 1433 |
+| `MSSQL_ACCEPT_EULA` | （sqlserver で必須） | SQL Server の使用許諾に同意する場合に**利用者自身が** `Y` を設定する |
+| `MSSQL_PID` | `Developer` | sqlserver のエディション。Developer は開発・テスト用途に限る |
+| `GOOSE_IMAGE` | `ghcr.io/pressly/goose:v3.30.2` | マイグレーターのイメージ（通常は変更不要） |
+
+新しい DB 製品は `.env` の変更だけでは使えません。その DB 用の Compose 設定・SQL・検証が必要です。
+
+## 共通コマンド
+
+| タスク | 内容 |
+| --- | --- |
+| `task db:start` | DB コンテナを起動（`--wait` でヘルスチェック成功まで待機）。sqlserver ではその後 `employee-db-init` でDB・ログイン・ユーザーを作成（冪等） |
+| `task db:stop` | DB コンテナを停止（コンテナ・データボリュームは残る） |
+| `task db:migrate` | 未適用のマイグレーションをすべて適用（`goose up`） |
+| `task db:rollback` | 最後のマイグレーションを1つ戻す（`goose down`）。テーブルを DROP するため中のデータも消える |
+| `task db:seed` | テストデータを投入（`goose -no-versioning up`）。投入対象の主キーが既にある場合は重複エラーになる |
+| `task db:unseed` | seedに含まれる主キーの行だけを削除（確認あり。`--yes` で省略可）。アプリが追加した別の主キーの行は残る |
+| `task db:status` | 起動中コンテナの状態、イメージ ID・digest、`goose status` を表示 |
+| `task db:image` | 設定上のイメージ名（Compose 変数展開後、`docker compose config --images`）を表示 |
+
+### イメージの確認
+
+- `task db:image` は**設定値**（`.env` とシェル環境変数を展開した結果）を表示します。シェル環境変数は `.env` より優先されます（例: `DB_IMAGE=mariadb:11.4 task db:image`）。
+- `task db:status` は**起動中コンテナの実体**（`Config.Image`、イメージ ID、RepoDigests）を表示します。`latest` を使っている場合はここで実体を特定してください。
+
+### DBの切替とボリューム
+
+DB製品ごとに別のボリュームを使います（`employee-db-data`＝mariadb、`employee-db-mysql-data`、`employee-db-postgres-data`、`employee-db-sqlserver-data`。実際の名前は `<Composeプロジェクト名>_` が前に付く）。`DB_ENGINE` を変えて `task db:start` すると、`employee-db` コンテナが選択DBのイメージで作り直され、別のボリュームを使います。前のDBのボリュームは流用も削除もされず、`DB_ENGINE` を戻すと元のデータが使えます。
+
+## データ
+
+テーブル構成は元 DDL と同じ6テーブル（employees、departments、dept_emp、dept_manager、titles、salaries）です。カラム名・NULL 可否・主キー列・インデックス名・外部キー（制約名と、`dept_emp` の同一内容の2本を含む）は全DBで元 DDL に揃えています。DB別の差分:
+
+| DB | 元 DDL からの変更 |
+| --- | --- |
+| mariadb | 文字セット・照合順序を utf8mb4 / utf8mb4_unicode_ci に変更 |
+| mysql | mariadb と同じ DDL。MySQL は `int(11)` を `int` と表示し、未指定の外部キー動作を `NO ACTION`（InnoDB では RESTRICT と同じ動作）と表示する |
+| postgres | `int(11)`→`integer`、`enum('M','F')`→`char(1)`＋CHECK（`employees_gender_check`）、インデックスは `CREATE INDEX`（同名）。主キー制約名は既定の `<table>_pkey`。DB は UTF8・照合順序はイメージ既定（検証時 `en_US.utf8`、大文字小文字を区別） |
+| sqlserver | `int(11)`→`int`、文字列（varchar）→`nvarchar`（同じ長さ）、`enum`→`char(1)`＋CHECK、インデックスは `CREATE INDEX`（同名）、主キー制約名 `<table>_pkey`。DB の照合順序はサーバー既定（未検証） |
+
+テストデータは元ダンプから以下の規則で生成した架空データで、全DBで同じ値です（詳細と元 DDL との差分は [NOTICE.md](NOTICE.md)）。
+
+- 部署管理者24人＋emp_no 昇順の他76人、計100人とその全履歴（計1,562行）
+- 氏名: 架空の日本人名（漢字・ひらがな）。実在人物との一致を意図しない
+- 部署名・役職名: 日本語化（例: Development→開発部、Senior Engineer→シニアエンジニア、Manager→部長）
+- 給与: 元の値×100、**年額・日本円**として扱う
+- 日付: +24年シフト（`9999-01-01` は「現在も継続中」を表す元データの値で、そのまま維持）
+- emp_no・dept_no は元の値。AUTO_INCREMENT はない（採番方式は共通仕様で未決定）
+
+seed の方言差: mariadb / mysql は同一内容。postgres は識別子を `"..."` で囲む。sqlserver は文字列を `N'...'`、INSERT を1文1,000行以内に分割し、主キー限定の削除を `DELETE ... JOIN (VALUES ...)` で行う。
+
+### seeds の再生成（保守者のみ）
+
+利用者は再生成不要です。元ダンプ（Git には含めない）を手元に用意し、Python 3（標準ライブラリのみ）で実行します。スクリプトは元ダンプの SHA-256 を検証し、同じ入力から常に同じ SQL を4方言分（`seeds/mariadb|mysql|postgres|sqlserver/`）出力します。
+
+```sh
+python3 -I scripts/generate_seed.py --dump /path/to/dump-employee-202612041551.sql
+```
+
+## Git Submodule での利用
+
+`sample-db-employee` は配置先の例で、ディレクトリ名は任意です（例: `vendor/people-database`）。別名で追加した場合は、下記のComposeとTaskfileの両方で、その配置先に合わせてパスを変更してください。
+
+```sh
+git submodule add <this-repo-url> sample-db-employee
+```
+
+アプリ側 `compose.yaml` で選択DBの Compose 設定を include します（相対パスは include 先ファイル基準で解決されます）。include パスには `.env` の `DB_ENGINE` を展開できます。
+
+```yaml
+name: my-app
+include:
+  - sample-db-employee/compose/${DB_ENGINE:-mariadb}.yaml
+services:
+  app:
+    # ...
+    depends_on:
+      employee-db:
+        condition: service_healthy
+```
+
+アプリ側 `Taskfile.yml` で `.env` を読み込み、共通タスクを include します。`DB_COMPOSE_FILE` にアプリ側の `compose.yaml` を渡すと、タスクがアプリと同じ Compose プロジェクトの DB を操作します。
+
+```yaml
+version: '3'
+dotenv: ['.env']   # include された Taskfile では dotenv が使えないため、呼び出し元で読み込む
+includes:
+  db:
+    taskfile: ./sample-db-employee/taskfiles/db.yml
+    vars:
+      DB_COMPOSE_FILE: '{{.ROOT_DIR}}/compose.yaml'
+```
+
+アプリ側 `.env` に `.env.example` と同じ変数を設定し、`task db:start`、`task db:migrate`、`task db:seed` を実行します。アプリコンテナからはホスト名 `employee-db`、ポート 3306（mariadb / mysql）・5432（postgres）・1433（sqlserver）で接続できます。
+
+アプリ固有のテーブルは各アプリのマイグレーションで管理し、共通6テーブルの作成・変更・初期データ投入をアプリ側で重複して行わないでください。
+
+## 初期化・復旧
+
+- データだけ入れ直す: `task db:unseed` → `task db:seed`。seedと同じ主キーの行は変更済みでも削除対象。
+- `db:unseed` は6ファイルを逆順（salaries → … → employees）に削除し、**全体として1つの原子的操作ではありません**。アプリの行がseedの行を外部キーで参照していると、その表の削除で失敗し、それより前の表のseed行だけが消えた状態で止まります（実測: employees で拒否され、履歴4表と departments のseed行は削除済み）。参照している行を削除・変更してから `task db:unseed` を再実行すれば完了します（既に消えた行の削除は0件として成功）。
+- スキーマを作り直す: `task db:unseed` → `task db:rollback` を6回（version 0 で更に実行すると `no current version found` で失敗する） → `task db:migrate` → `task db:seed`
+- DB 全体を消去（**単独利用の開発用 DB のみ**）: `docker compose --env-file .env -f compose/<engine>.yaml down -v` でコンテナとそのDBのボリュームを削除し、セットアップからやり直す。アプリ固有のテーブルが同じ DB にある場合は実行しないこと。共通タスクには全消去を用意していません。
+- MariaDB / MySQL の DDL は暗黙に commit されるため、マイグレーションが途中で失敗した場合にトランザクションだけで元に戻るとは限りません。`task db:status` で適用状態を確認してから対処してください。
+
+## 検証結果（2026-12-06）
+
+各DBとも、隔離した使い捨ての Compose プロジェクト（空のボリューム）で同じシナリオを実行した（mariadb / mysql / postgres）。
+
+- `db:start → db:migrate → db:seed → db:status` が成功。件数は全DBで employees 100、departments 9、dept_emp 107、dept_manager 24、titles 168、salaries 1,154。孤児参照0、期間の逆転0、給与期間の重複0、現任部署管理者9、給与合計（÷100）75,022,011、`9999-01-01` の行258、日本語の氏名・部署名・役職名の一致を確認。
+- seed外の行（部署1・従業員1と履歴3）とseed従業員を参照する役職1行を追加して `db:unseed`: employees の削除が外部キーで拒否され、上記の部分削除状態になることを確認。参照行を削除して再実行すると完了し、seed外の5行が残ることを確認。続けて再seed、二重投入時の主キー重複エラー（件数不変）を確認。
+- `db:unseed` → `db:rollback` ×6 でユーザーテーブル0 → `db:migrate` → `db:seed` で再構築できることを確認。
+- スキーマ: mariadb / mysql は `information_schema`、postgres は `pg_constraint`・`pg_indexes`・`information_schema` で、列定義・NULL 可否・主キー・インデックス・外部キー7件を元資料と照合。postgres では CHECK による `gender` の不正値拒否、コンテナ再作成後のデータ保持（`PGDATA=/var/lib/postgresql/19/docker`）も確認。
+- seeds を逆変換（給与÷100、日付−24年、名称を英語へ）し、元ダンプの該当行と全件一致（mariadb）。4方言の seed が同一データであることを照合。
+- Submodule 利用: 一時ディレクトリで `git submodule add` した呼び出し元で、`${DB_ENGINE}` を展開する Compose include と Taskfile include により、同一プロジェクトの DB へ mariadb → mysql → postgres の順に start/migrate/seed し、アプリコンテナから `employee-db` へ接続できることを確認。切替後に mariadb へ戻してデータが残っていること、DB別のボリュームが別々に作られることを確認。
+- Submodule の別名配置: 一時コピーを `vendor/people-database` として追加し、親アプリの `.env` で `DB_ENGINE=mysql` を指定。親アプリの `task db:start/migrate/seed/status` で6表作成・従業員100件・給与履歴1,154件を確認。別名配置では `task db:image` のDB種別表示が `.env` と一致しない問題が見つかり、`taskfiles/db.yml` を修正して再確認した。
+- sqlserver（**静的検証のみ**）: `docker compose config` での設定展開、`MSSQL_ACCEPT_EULA` 未設定時のエラー、イメージ内の `sqlcmd`（`/opt/mssql-tools18/bin/sqlcmd`）の存在（コンテナを起動せずファイル一覧で確認）、seed の1文1,000行以内・DELETE のキー数一致・Unicode リテラル化を確認。SQL Server の起動、`employee-db-init`、マイグレーション、seed、unseed は**一度も実行していない**。
+- 未検証: SQL Server の実行全般（x86-64 Linux ホストが必要）、`DB_IMAGE` に `latest` 以外のタグを指定した起動（`db:image` での展開のみ確認）、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows・Linux ホストでの Task/Compose 実行。
+
+## ライセンス・出典
+
+- 原典由来のスキーマ・データおよび改変物（`migrations/`、`seeds/`）: CC BY-SA 3.0 Unported
+- 独立した自作コード・ドキュメント（Taskfile、Compose、`compose/sqlserver-init.sql`、スクリプト等）: MIT
 
 詳細は [LICENSE](LICENSE) と [NOTICE.md](NOTICE.md) を参照してください。
 
-原典: Employees Sample Database (Copyright (C) 2007,2008, MySQL AB)。元データ: Fusheng Wang / Carlo Zaniolo、スキーマ: Giuseppe Maxia、変換: Patrick Crews。CTU版提供: Jan Motl。
+- データセット: CTU Relational Dataset Repository — Employee（by Jan Motl）。取得元: https://relational.fel.cvut.cz/dataset/Employee （2026-12-04 取得）
+- 原典: Employees Sample Database（https://github.com/datacharmer/test_db）。Copyright (C) 2007,2008, MySQL AB。元データ: Fusheng Wang / Carlo Zaniolo、スキーマ: Giuseppe Maxia、変換: Patrick Crews
+- ライセンス: CC BY-SA 3.0 Unported（https://creativecommons.org/licenses/by-sa/3.0/）
+- 改変内容: 文字セット変更、DB別の型・構文への移植、100人の抽出、架空の日本人名、部署名・役職名の日本語化、給与×100、日付+24年（[NOTICE.md](NOTICE.md)）
+- 引用: Jan Motl and Oliver Schulte, The CTU Prague Relational Learning Repository (2024), https://arxiv.org/abs/1511.03086
 
-取得元: https://relational.fel.cvut.cz/dataset/Employee （2026-12-04）。原典: https://github.com/datacharmer/test_db 。引用: Jan Motl and Oliver Schulte, The CTU Prague Relational Learning Repository (2024), https://arxiv.org/abs/1511.03086 。
-
-現状: 初期構成のみ。データ・スキーマの加工、マイグレーター選定・実装、DB構築は未実施。
+架空データです。実在の人物・団体とは関係ありません。
