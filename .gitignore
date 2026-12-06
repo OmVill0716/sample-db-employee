@@ -1,0 +1,11 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+# Local raw dumps (keep source data outside Git)
+/local/
+/dump-*.sql
+# OS/editor files
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,12 @@
+Creative Commons Attribution-ShareAlike 3.0 Unported
+SPDX identifier: CC-BY-SA-3.0
+
+Official license legal code:
+https://creativecommons.org/licenses/by-sa/3.0/legalcode
+
+License deed:
+https://creativecommons.org/licenses/by-sa/3.0/
+
+This file identifies the applicable license and links to its authoritative
+full legal text; it is not a substitute or modification of that text.
+See ../NOTICE.md for attribution and modification information.

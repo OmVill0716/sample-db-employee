@@ -1,0 +1,16 @@
+License scope / ライセンス適用範囲
+
+This repository contains separately licensed materials, not a choice of licenses for the same material.
+
+1. Employees Sample Database-derived schema, SQL, data and adaptations:
+   Creative Commons Attribution-ShareAlike 3.0 Unported (CC-BY-SA-3.0).
+   Legal code: https://creativecommons.org/licenses/by-sa/3.0/legalcode
+   See NOTICE.md and licenses/CC-BY-SA-3.0.txt.
+2. Independently authored software and documentation, including migration
+   tooling, generation scripts and container configuration: MIT.
+   See licenses/MIT.txt.
+3. Third-party dependencies and other third-party materials retain their
+   own licenses. Upstream-derived excerpts and adaptations are excluded
+   from the MIT grant, regardless of file location.
+
+Retain the applicable copyright, attribution, license and disclaimer notices.
