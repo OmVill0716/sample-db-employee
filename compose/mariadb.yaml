@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT
+# Docker Compose definition for the MariaDB edition of the shared employee DB.
+# Standalone: used via the repository Taskfile.
+# Submodule: include this file from the application's compose.yaml.
+# Relative paths below resolve against this file's directory.
+name: sample-db-employee
+
+services:
+  employee-db:
+    image: ${DB_IMAGE:-mariadb:latest}
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:-employee}
+      MARIADB_USER: ${DB_USER:-employee}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required (see .env.example)}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is required (see .env.example)}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "${DB_HOST_BIND:-127.0.0.1}:${DB_PORT:-3306}:3306"
+    volumes:
+      - employee-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  employee-db-migrate:
+    image: ${GOOSE_IMAGE:-ghcr.io/pressly/goose:v3.30.2}
+    profiles: ["tools"]
+    depends_on:
+      employee-db:
+        condition: service_healthy
+    environment:
+      GOOSE_DRIVER: mysql
+      GOOSE_DBSTRING: "${DB_USER:-employee}:${DB_PASSWORD:?DB_PASSWORD is required}@tcp(employee-db:3306)/${DB_NAME:-employee}?parseTime=true&multiStatements=true"
+      GOOSE_MIGRATION_DIR: /migrations
+    volumes:
+      - ../migrations/mariadb:/migrations:ro
+      - ../seeds/mariadb:/seeds:ro
+
+volumes:
+  employee-db-data:

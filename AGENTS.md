@@ -4,12 +4,25 @@
 
 共通DBの関連資料と利用方法は [README.md](README.md) を参照する。
 
+## Codex・Claude Code 共通の作業原則
+
+- 回答・編集・DB操作の前に、関係するコード、設定、データ、Git差分、実行環境を直接確認する。重要な判断には参照元や実行コマンドを示し、確認できない結果は未検証と記す。
+- 変更範囲を目的に必要なものに絞る。編集前に対象を確認してバックアップと復旧手順を用意する。変更後は関係するテストと差分を確認する。
+- 本番変更、デプロイ、seed削除・migration rollback・DB全体やボリュームの削除などの破壊的操作は、対象環境・権限・影響・復旧方法を示し、実行直前に最終確認を得る。環境が不明なら実行しない。
+- DB構成、migration、seed、Submodule利用の作業では [SKILLS.md](SKILLS.md) の該当手順を使う。Codex は `$employee-db`、Claude Code は `/employee-db` でも呼び出せる。通常の小さな文書修正にスキルの全手順は不要。
+- 問題が起きたらまず自身の手順を点検し、誤りがあれば認めて謝罪し、原因・修正・再発防止を示す。ユーザーへの責任転嫁、説教、攻撃をしない。
+
 ## 本リポジトリ固有のルール
 
 - LICENSE、NOTICE.md、licenses/ を維持する。原典由来のスキーマ・データ・改変物は CC-BY-SA-3.0、独立した自作コード・文書は MIT とし、混同しない。
 - SQL等に SPDX-License-Identifier: CC-BY-SA-3.0 と出典・NOTICEへの参照を記載する。独立自作コードは MIT とする。原典の著作権・免責表示を保持する。
 - 実際のデータ・スキーマ変更は NOTICE.md の履歴に記録する。
-- マイグレーターの技術選定・実行方式・データ加工方法は別途ユーザーと決定する。初期ディレクトリ構成は暫定。
+- 2026-12-06 ユーザー決定: 実行入口は Taskfile（`taskfiles/db.yml`）、DB・マイグレーターは Docker Compose（`compose/<DB_ENGINE>.yaml`）、マイグレーターは goose 公式コンテナ（SQLの Up/Down）。テストデータは `scripts/generate_seed.py`（Python標準ライブラリのみ）で元ダンプから生成した `seeds/<DB_ENGINE>/` のSQLをコミットし、goose `-no-versioning` で投入する。抽出・変換規則は README と NOTICE.md を正とする。DB は mariadb / mysql / postgres（実行検証済み）と sqlserver（静的検証のみ・実機未検証。Microsoft のサポートは x86-64 Linux ホストのみ）。
+- 上記4製品以外のDBの追加、変換規則・件数の変更、新たな技術選定はユーザーと決定してから行う。未検証の対応を実装済みと書かない。SQL Server は x86-64 Linux ホストで実行検証するまで「検証済み」と書かない。
+- DB別の SQL は `migrations/<engine>/` と `seeds/<engine>/` に置き、6表の名前・主キー列・インデックス名・外部キー名と seed のデータ値を全DBで揃える。DB製品ごとに別のボリュームを使い、切替時に流用・削除しない。
+- `.env` は呼び出し元の Taskfile の `dotenv` で読み込む（include された Taskfile では dotenv 非対応）。
+- 共通タスクから DB 全体やボリュームを無条件に消去しない。アプリ固有テーブルが同居し得るため、全消去は単独の開発用DBで手動実行する。
+- `seeds/` は生成物。手編集せず、スクリプトを修正して再生成する。
 - 生のダンプ・認証情報・ローカル環境の設定を無断でコミットしない。
 - アプリケーション固有の実装は対象外。
 
