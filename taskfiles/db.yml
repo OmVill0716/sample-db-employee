@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: MIT
+# Shared DB tasks. Include this file from a root Taskfile (namespace: db).
+# .env must be loaded by the calling (root) Taskfile via `dotenv`,
+# because Task does not support `dotenv` in included Taskfiles.
+#
+# Variables (override from the caller's include `vars:` if needed):
+#   DB_COMPOSE_FILE  Compose file to operate on. Defaults to this repository's
+#                    compose/<DB_ENGINE>.yaml. A submodule consumer may point it
+#                    to its own compose.yaml that includes that file.
+version: '3'
+
+vars:
+  # Shell environment wins; otherwise use the caller's root dotenv value.
+  DB_ENGINE:
+    sh: 'printf "%s" "${DB_ENGINE:-{{.DB_ENGINE | default "mariadb"}}}"'
+  DB_COMPOSE_FILE: '{{.DB_COMPOSE_FILE | default (print .TASKFILE_DIR "/../compose/" .DB_ENGINE ".yaml")}}'
+  COMPOSE: docker compose -f "{{.DB_COMPOSE_FILE}}"
+  DB_SERVICE: employee-db
+  MIGRATE_SERVICE: employee-db-migrate
+  INIT_SERVICE: employee-db-init
+
+tasks:
+  _check:
+    internal: true
+    preconditions:
+      - sh: '[ -f "{{.TASKFILE_DIR}}/../compose/{{.DB_ENGINE}}.yaml" ]'
+        msg: 'DB_ENGINE={{.DB_ENGINE}} に対応する compose/{{.DB_ENGINE}}.yaml がありません（mariadb / mysql / postgres / sqlserver）。'
+      - sh: '[ -n "$DB_PASSWORD" ]'
+        msg: 'DB_PASSWORD が未設定です。.env.example を .env にコピーして設定してください。'
+      # postgres: DB_PASSWORD only. mariadb / mysql: root password. sqlserver: SA password.
+      - sh: '[ "{{.DB_ENGINE}}" = postgres ] || [ -n "$DB_ROOT_PASSWORD" ]'
+        msg: 'DB_ENGINE={{.DB_ENGINE}} では DB_ROOT_PASSWORD が必要です（sqlserver では SA パスワード）。'
+      - sh: '[ -f "{{.DB_COMPOSE_FILE}}" ]'
+        msg: 'Compose ファイルが見つかりません: {{.DB_COMPOSE_FILE}}'
+
+  start:
+    desc: DBコンテナを起動し、ヘルスチェック成功まで待つ
+    deps: [_check]
+    cmds:
+      - '{{.COMPOSE}} up -d --wait {{.DB_SERVICE}}'
+      # Engines whose image cannot create the app DB/user by itself (sqlserver)
+      # define a one-shot employee-db-init service; run it when present.
+      - |
+        if {{.COMPOSE}} --profile tools config --services | grep -qx '{{.INIT_SERVICE}}'; then
+          {{.COMPOSE}} run --rm {{.INIT_SERVICE}}
+        fi
+
+  stop:
+    desc: DBコンテナを停止する（コンテナ・データボリュームは削除しない）
+    deps: [_check]
+    cmds:
+      - '{{.COMPOSE}} stop {{.DB_SERVICE}}'
+
+  migrate:
+    desc: 未適用のマイグレーションをすべて適用する（goose up）
+    deps: [_check]
+    cmds:
+      - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} up'
+
+  rollback:
+    desc: 最後に適用したマイグレーションを1つ戻す（goose down）
+    deps: [_check]
+    cmds:
+      - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} down'
+
+  seed:
+    desc: 日本向け架空テストデータを投入する（goose -no-versioning、seeds/<DB_ENGINE>）
+    deps: [_check]
+    cmds:
+      - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} -dir /seeds -no-versioning up'
+
+  unseed:
+    desc: 生成済みseedの主キーに一致するデータだけを削除する
+    deps: [_check]
+    prompt: 共通6テーブルからseedの主キーに一致するデータを削除します（変更済みのseed行も対象）。続行しますか？
+    cmds:
+      - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} -dir /seeds -no-versioning reset'
+
+  status:
+    desc: 起動中DBコンテナの状態・イメージ実体とマイグレーション履歴を表示する
+    deps: [_check]
+    silent: true
+    cmds:
+      - "echo '== container =='"
+      - '{{.COMPOSE}} ps -a {{.DB_SERVICE}}'
+      - |
+        cid=$({{.COMPOSE}} ps -q {{.DB_SERVICE}})
+        if [ -z "$cid" ]; then
+          echo 'DBコンテナは起動していません。'
+          exit 0
+        fi
+        img=$(docker inspect --format '{{`{{.Image}}`}}' "$cid")
+        echo '== running image =='
+        echo "configured : $(docker inspect --format '{{`{{.Config.Image}}`}}' "$cid")"
+        echo "image id   : $img"
+        echo "digests    : $(docker image inspect --format '{{`{{join .RepoDigests " "}}`}}' "$img")"
+        echo '== migrations (goose status) =='
+        {{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} status
+
+  image:
+    desc: 設定上のイメージ名（Compose変数展開後）を表示する。起動中の実体は db:status で確認
+    deps: [_check]
+    silent: true
+    cmds:
+      - 'echo "DB_ENGINE={{.DB_ENGINE}}"'
+      - 'echo "compose file: {{.DB_COMPOSE_FILE}}"'
+      - '{{.COMPOSE}} --profile tools config --images'

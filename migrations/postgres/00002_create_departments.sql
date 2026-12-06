@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: CC-BY-SA-3.0
+-- Derived from the Employees Sample Database schema
+-- (Copyright (C) 2007,2008, MySQL AB; schema: Giuseppe Maxia),
+-- as obtained from CTU Employee (by Jan Motl), 2026-12-04.
+-- License: CC BY-SA 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/
+-- See NOTICE.md for attribution and the modification history.
+-- Dialect: PostgreSQL (ported from migrations/mariadb, 2026-12-06).
+-- Mapping: int(11) -> integer, enum('M','F') -> char(1) + CHECK, inline KEY ->
+-- CREATE INDEX (same names). MariaDB table options (ENGINE/CHARSET/COLLATE/
+-- ROW_FORMAT) are dropped; text uses the database encoding (UTF8).
+-- Table/column names, NULL/DEFAULT, primary keys, index names and foreign keys
+-- (including constraint names) follow the original DDL.
+
+-- +goose Up
+CREATE TABLE departments (
+  dept_no char(4) NOT NULL,
+  dept_name varchar(40) NOT NULL,
+  PRIMARY KEY (dept_no)
+);
+CREATE INDEX departments_dept_name ON departments (dept_name);
+
+-- +goose Down
+DROP TABLE departments;

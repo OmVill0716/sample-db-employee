@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Entry point for standalone use of this repository.
+# Submodule consumers include taskfiles/db.yml from their own Taskfile instead.
+version: '3'
+
+dotenv: ['.env']
+
+includes:
+  db: ./taskfiles/db.yml

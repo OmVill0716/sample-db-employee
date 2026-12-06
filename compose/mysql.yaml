@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+# Docker Compose definition for the MySQL edition of the shared employee DB.
+# Standalone: used via the repository Taskfile.
+# Submodule: include this file from the application's compose.yaml.
+# Relative paths below resolve against this file's directory.
+name: sample-db-employee
+
+services:
+  employee-db:
+    image: ${DB_IMAGE:-mysql:latest}
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-employee}
+      MYSQL_USER: ${DB_USER:-employee}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required (see .env.example)}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is required (see .env.example)}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "${DB_HOST_BIND:-127.0.0.1}:${DB_PORT:-3306}:3306"
+    volumes:
+      - employee-db-mysql-data:/var/lib/mysql
+    healthcheck:
+      # TCP to 127.0.0.1 fails while the entrypoint's temporary init server
+      # (started with --skip-networking) is running, so healthy means ready.
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\" -e 'SELECT 1' \"$$MYSQL_DATABASE\" >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  employee-db-migrate:
+    image: ${GOOSE_IMAGE:-ghcr.io/pressly/goose:v3.30.2}
+    profiles: ["tools"]
+    depends_on:
+      employee-db:
+        condition: service_healthy
+    environment:
+      GOOSE_DRIVER: mysql
+      GOOSE_DBSTRING: "${DB_USER:-employee}:${DB_PASSWORD:?DB_PASSWORD is required}@tcp(employee-db:3306)/${DB_NAME:-employee}?parseTime=true&multiStatements=true"
+      GOOSE_MIGRATION_DIR: /migrations
+    volumes:
+      - ../migrations/mysql:/migrations:ro
+      - ../seeds/mysql:/seeds:ro
+
+volumes:
+  employee-db-mysql-data:
