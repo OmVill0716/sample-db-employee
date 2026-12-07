@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       DB_ENGINE: sqlserver
-      DB_IMAGE: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
+      DB_IMAGE: mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04
       MSSQL_ACCEPT_EULA: ${{ vars.MSSQL_ACCEPT_EULA }}
       COMPOSE_PROJECT_NAME: employee-sqlserver-ci-${{ github.run_id }}
 
