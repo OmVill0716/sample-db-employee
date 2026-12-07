@@ -176,6 +176,8 @@ includes:
 - sqlserver（**静的検証のみ**）: `docker compose config` での設定展開、`MSSQL_ACCEPT_EULA` 未設定時のエラー、イメージ内の `sqlcmd`（`/opt/mssql-tools18/bin/sqlcmd`）の存在（コンテナを起動せずファイル一覧で確認）、seed の1文1,000行以内・DELETE のキー数一致・Unicode リテラル化を確認。SQL Server の起動、`employee-db-init`、マイグレーション、seed、unseed は**一度も実行していない**。
 - 未検証: SQL Server の実行全般（x86-64 Linux ホストが必要）、`DB_IMAGE` に `latest` 以外のタグを指定した起動（`db:image` での展開のみ確認）、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows・Linux ホストでの Task/Compose 実行。
 
+SQL Server の実行検証用に [GitHub Actions](.github/workflows/sqlserver.yml) を用意しています。リポジトリ管理者が SQL Server の EULA に同意した場合のみ、Actions のリポジトリ変数 `MSSQL_ACCEPT_EULA` を `Y` に設定してください。未設定ではジョブをスキップします。ジョブは x64 Linux の使い捨てランナーで SQL Server 2022 CU28 を起動し、migration、seed 件数、unseed、6段階の rollback を確認します。CI の成功を確認するまでは SQL Server を「実行検証済み」と扱いません。
+
 ## ライセンス・出典
 
 - 原典由来のスキーマ・データおよび改変物（`migrations/`、`seeds/`）: CC BY-SA 3.0 Unported
