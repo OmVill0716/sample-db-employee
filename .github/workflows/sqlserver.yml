@@ -28,14 +28,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.11'
-          cache: false
       - name: Install Task
-        run: |
-          go install github.com/go-task/task/v3/cmd/task@v3.55.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        run: bash .github/scripts/install-task.sh
       - name: Exercise migrations and seed lifecycle
         shell: bash
         run: |
