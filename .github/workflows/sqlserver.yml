@@ -25,7 +25,9 @@ jobs:
       COMPOSE_PROJECT_NAME: employee-sqlserver-ci-${{ github.run_id }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
