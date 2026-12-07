@@ -29,7 +29,7 @@ taskfiles/db.yml          共通タスク定義（Submodule 利用時はアプ�
 compose/<engine>.yaml     DB別の Compose（employee-db / employee-db-migrate、sqlserver は employee-db-init も）
 compose/sqlserver-init.sql  SQL Server のDB・ログイン・ユーザー作成（sqlcmd で実行）
 migrations/<engine>/      スキーマ（goose SQL、履歴管理あり）
-docs/schema.md            共通ER図・テーブル詳細・DB別の実装差分
+docs/                     共通ER図・テーブル別の詳細・DB別の実装差分
 seeds/<engine>/           日本向け架空テストデータ（goose SQL、履歴管理なし。生成物）
 scripts/generate_seed.py  元ダンプから seeds/ の4方言を再生成するスクリプト（保守者用）
 .env.example              設定例（.env にコピーして使う。.env はコミットしない）
@@ -89,7 +89,7 @@ DB製品ごとに別のボリュームを使います（`employee-db-data`＝mar
 
 ## データ
 
-6テーブルの関係と各列の意味は [データベース構造](docs/schema.md) を参照してください。
+6テーブルの関係と各列の意味は [データベース資料](docs/README.md) を参照してください。ER図とテーブルごとの説明は別ファイルです。
 
 テーブル構成は元 DDL と同じ6テーブル（employees、departments、dept_emp、dept_manager、titles、salaries）です。カラム名・NULL 可否・主キー列・インデックス名・外部キー（制約名と、`dept_emp` の同一内容の2本を含む）は全DBで元 DDL に揃えています。DB別の差分:
 
