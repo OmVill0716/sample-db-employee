@@ -17,8 +17,8 @@
 - LICENSE、NOTICE.md、licenses/ を維持する。原典由来のスキーマ・データ・改変物は CC-BY-SA-3.0、独立した自作コード・文書は MIT とし、混同しない。
 - SQL等に SPDX-License-Identifier: CC-BY-SA-3.0 と出典・NOTICEへの参照を記載する。独立自作コードは MIT とする。原典の著作権・免責表示を保持する。
 - 実際のデータ・スキーマ変更は NOTICE.md の履歴に記録する。
-- 2026-12-06 ユーザー決定: 実行入口は Taskfile（`taskfiles/db.yml`）、DB・マイグレーターは Docker Compose（`compose/<DB_ENGINE>.yaml`）、マイグレーターは goose 公式コンテナ（SQLの Up/Down）。テストデータは `scripts/generate_seed.py`（Python標準ライブラリのみ）で元ダンプから生成した `seeds/<DB_ENGINE>/` のSQLをコミットし、goose `-no-versioning` で投入する。抽出・変換規則は README と NOTICE.md を正とする。DB は mariadb / mysql / postgres（実行検証済み）と sqlserver（静的検証のみ・実機未検証。Microsoft のサポートは x86-64 Linux ホストのみ）。
-- 上記4製品以外のDBの追加、変換規則・件数の変更、新たな技術選定はユーザーと決定してから行う。未検証の対応を実装済みと書かない。SQL Server は x86-64 Linux ホストで実行検証するまで「検証済み」と書かない。
+- 2026-12-06 ユーザー決定: 実行入口は Taskfile（`taskfiles/db.yml`）、DB・マイグレーターは Docker Compose（`compose/<DB_ENGINE>.yaml`）、マイグレーターは goose 公式コンテナ（SQLの Up/Down）。テストデータは `scripts/generate_seed.py`（Python標準ライブラリのみ）で元ダンプから生成した `seeds/<DB_ENGINE>/` のSQLをコミットし、goose `-no-versioning` で投入する。抽出・変換規則は README と NOTICE.md を正とする。DB は mariadb / mysql / postgres / sqlserver。SQL Server の実行検証は 2026-12-07 に x64 Linux の GitHub Actions で実施した。検証したイメージと範囲は README を参照する。
+- 上記4製品以外のDBの追加、変換規則・件数の変更、新たな技術選定はユーザーと決定してから行う。未検証の対応を実装済みと書かない。SQL Server の既定 `:latest` や Apple Silicon Mac 上での動作は未検証と区別する。
 - DB別の SQL は `migrations/<engine>/` と `seeds/<engine>/` に置き、6表の名前・主キー列・インデックス名・外部キー名と seed のデータ値を全DBで揃える。DB製品ごとに別のボリュームを使い、切替時に流用・削除しない。
 - `.env` は呼び出し元の Taskfile の `dotenv` で読み込む（include された Taskfile では dotenv 非対応）。
 - 共通タスクから DB 全体やボリュームを無条件に消去しない。アプリ固有テーブルが同居し得るため、全消去は単独の開発用DBで手動実行する。

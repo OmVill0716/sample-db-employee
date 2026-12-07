@@ -3,7 +3,7 @@
 -- Run by the employee-db-init service with sqlcmd; $(DB_NAME), $(DB_USER) and
 -- $(DB_PASSWORD) are sqlcmd scripting variables taken from the environment.
 -- Idempotent. DB_NAME / DB_USER must be plain identifiers and DB_PASSWORD must
--- not contain a single quote. NOT EXECUTED on a supported host yet (see README).
+-- not contain a single quote. Validated on x64 Linux CI on 2026-12-07 (see README).
 SET NOCOUNT ON;
 IF DB_ID(N'$(DB_NAME)') IS NULL
     EXEC (N'CREATE DATABASE [$(DB_NAME)]');

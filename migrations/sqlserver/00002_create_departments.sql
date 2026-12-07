@@ -10,7 +10,7 @@
 -- primary keys named <table>_pkey. MariaDB table options are dropped.
 -- Table/column names, NULL/DEFAULT, primary key columns, index names and
 -- foreign keys (including constraint names) follow the original DDL.
--- NOT EXECUTED on a supported SQL Server host yet (see README).
+-- Validated on x64 Linux CI on 2026-12-07 (see README).
 
 -- +goose Up
 CREATE TABLE departments (
