@@ -73,7 +73,7 @@ Jan Motl and Oliver Schulte, The CTU Prague Relational Learning Repository (2024
 
 - `migrations/mysql/`: MariaDB 版と同じ DDL。
 - `migrations/postgres/`: `int(11)`→`integer`、`enum('M','F')`→`char(1)` と CHECK 制約 `employees_gender_check`、テーブル内 `KEY`→同名の `CREATE INDEX`、MariaDB 固有のテーブルオプション（ENGINE・CHARSET・COLLATE・ROW_FORMAT）を削除。主キー制約名は PostgreSQL 既定（`<table>_pkey`）。
-- `migrations/sqlserver/`: `int(11)`→`int`、`varchar(n)`→`nvarchar(n)`、`enum('M','F')`→`char(1)` と CHECK 制約 `employees_gender_check`、テーブル内 `KEY`→同名の `CREATE INDEX`、主キー制約名 `<table>_pkey`、MariaDB 固有のテーブルオプションを削除。実機未検証。
+- `migrations/sqlserver/`: `int(11)`→`int`、`varchar(n)`→`nvarchar(n)`、`enum('M','F')`→`char(1)` と CHECK 制約 `employees_gender_check`、テーブル内 `KEY`→同名の `CREATE INDEX`、主キー制約名 `<table>_pkey`、MariaDB 固有のテーブルオプションを削除。2026-12-07 に x64 Linux CI で migration / rollback の実行を確認。
 
 ### データの改変（2026-12-06、`seeds/<engine>/`、`scripts/generate_seed.py` で生成）
 
@@ -124,3 +124,4 @@ Synthetic data; resemblance to real persons is coincidental.
 | 2026-12-06 | MariaDB向けスキーマ（6テーブル、utf8mb4_unicode_ci）と日本向け架空テストデータ（100人・1,562行）を追加。Taskfile・Docker Compose・goose による構築手順を追加。改変内容は上記のとおり。 | OmVill0716 / Claude Code |
 | 2026-12-06 | seed の Down を全件削除から「投入した主キーの行のみ削除」に変更（データ値の変更なし）。 | OmVill0716 / 別セッションのAI担当 |
 | 2026-12-06 | MySQL・PostgreSQL・SQL Server 向けのスキーマ移植と seed（同一データ・各方言）を追加。MySQL・PostgreSQL は実行検証済み、SQL Server は静的検証のみ（実機未検証）。 | OmVill0716 / Claude Code |
+| 2026-12-07 | SQL Server 2022 CU27 GDR1 を x64 Linux の GitHub Actions で起動し、migration / seed / unseed / rollback を検証。スキーマ・seed のデータ値は変更なし。 | OmVill0716 / Codex |

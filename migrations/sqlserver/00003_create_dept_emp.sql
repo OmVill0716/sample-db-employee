@@ -10,7 +10,7 @@
 -- primary keys named <table>_pkey. MariaDB table options are dropped.
 -- Table/column names, NULL/DEFAULT, primary key columns, index names and
 -- foreign keys (including constraint names) follow the original DDL.
--- NOT EXECUTED on a supported SQL Server host yet (see README).
+-- Validated on x64 Linux CI on 2026-12-07 (see README).
 
 -- The original DDL has two identical foreign keys on dept_no
 -- (dept_emp_ibfk_2 and dept_emp_ibfk_3). Both are kept as in the original.

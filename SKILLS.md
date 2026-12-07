@@ -17,7 +17,7 @@
 
 ## 制限
 
-- SQL Serverはこのarm64 Macでは実機未検証。対応するx86-64 Linuxホストで実行するまで成功と記さない。
+- SQL Server は x64 Linux の GitHub Actions で基本ライフサイクルを実行検証済み。この arm64 Mac と既定の `:latest` イメージは未検証。検証範囲は README を参照する。
 - DB全体やボリュームの削除は共通Taskに含めない。隔離した開発用DBでのみ、対象と復旧手順を明示し、最終確認後に実行する。
 - 元ダンプはGitへ追加しない。seedは手編集せず、`scripts/generate_seed.py` を変更して再生成する。
 
