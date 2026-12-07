@@ -5,7 +5,7 @@
 # Relative paths below resolve against this file's directory.
 #
 # Microsoft supports SQL Server containers on x86-64 Linux hosts only.
-# This file has NOT been executed on a supported host yet (see README).
+# Validated on an x64 Linux GitHub Actions runner on 2026-12-07 (see README).
 # MSSQL_ACCEPT_EULA=Y must be set by the user (accepts the SQL Server EULA).
 name: sample-db-employee
 

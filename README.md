@@ -2,12 +2,12 @@
 
 言語・フレームワーク非依存の従業員管理システム向け共通データベース。CTU Employee を基にした日本向けの架空テストデータ（従業員100人）と、スキーマのマイグレーションを提供します。単独利用と Git Submodule による再利用ができます。
 
-| DB_ENGINE | 状態 | 検証したイメージ（2026-12-06、`:latest` の実体） |
+| DB_ENGINE | 状態 | 検証したイメージ |
 | --- | --- | --- |
 | `mariadb` | **実行検証済み** | MariaDB 13.1.2 `mariadb@sha256:396c449ce655b679f6abca2ecbcf7c2dfe1df233b3f22d83f2db17d5fcd1006c` |
 | `mysql` | **実行検証済み** | MySQL 26.10.0 `mysql@sha256:144d9b5b956be348519c6f034d80eb62757c737a5b8991fb4e49bb941b28939d` |
 | `postgres` | **実行検証済み** | PostgreSQL 19.0 `postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e` |
-| `sqlserver` | **静的検証のみ・実機未検証** | 設定上 `mcr.microsoft.com/mssql/server:latest`（SQL Server 17.0、amd64 専用、`sha256:05644dad…dca9d9`）。起動・マイグレーション・seed は一度も実行していない |
+| `sqlserver` | **実行検証済み（2026-12-07、x64 Linux CI）** | `mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04`。既定の `:latest` は実行未検証 |
 
 - 操作入口: [Task](https://taskfile.dev/)（`task db:*`）
 - 実行環境: Docker Compose（DB とマイグレーターをコンテナで実行）
@@ -19,7 +19,7 @@
 - Go Task v3（Task 自体の利用に Go SDK は不要）
 - SQL Server を使う場合: Microsoft がサポートする **x86-64 Linux ホスト**。arm64（Apple Silicon 等）はエミュレーションを含めサポート対象外
 
-検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。
+MariaDB / MySQL / PostgreSQL の検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。SQL Server の検証環境は下記の GitHub Actions。
 
 ## 構成
 
@@ -173,8 +173,12 @@ includes:
 - seeds を逆変換（給与÷100、日付−24年、名称を英語へ）し、元ダンプの該当行と全件一致（mariadb）。4方言の seed が同一データであることを照合。
 - Submodule 利用: 一時ディレクトリで `git submodule add` した呼び出し元で、`${DB_ENGINE}` を展開する Compose include と Taskfile include により、同一プロジェクトの DB へ mariadb → mysql → postgres の順に start/migrate/seed し、アプリコンテナから `employee-db` へ接続できることを確認。切替後に mariadb へ戻してデータが残っていること、DB別のボリュームが別々に作られることを確認。
 - Submodule の別名配置: 一時コピーを `vendor/people-database` として追加し、親アプリの `.env` で `DB_ENGINE=mysql` を指定。親アプリの `task db:start/migrate/seed/status` で6表作成・従業員100件・給与履歴1,154件を確認。別名配置では `task db:image` のDB種別表示が `.env` と一致しない問題が見つかり、`taskfiles/db.yml` を修正して再確認した。
-- sqlserver（**静的検証のみ**）: `docker compose config` での設定展開、`MSSQL_ACCEPT_EULA` 未設定時のエラー、イメージ内の `sqlcmd`（`/opt/mssql-tools18/bin/sqlcmd`）の存在（コンテナを起動せずファイル一覧で確認）、seed の1文1,000行以内・DELETE のキー数一致・Unicode リテラル化を確認。SQL Server の起動、`employee-db-init`、マイグレーション、seed、unseed は**一度も実行していない**。
-- 未検証: SQL Server の実行全般（x86-64 Linux ホストが必要）、`DB_IMAGE` に `latest` 以外のタグを指定した起動（`db:image` での展開のみ確認）、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows・Linux ホストでの Task/Compose 実行。
+- sqlserver（**2026-12-07、GitHub Actions `ubuntu-24.04` / x64 Linux**）: [実行ログ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47740342597)で SQL Server 2022 CU27 GDR1 の起動と `employee-db-init`、migration 6件、seed 6件、6表の件数（100 / 9 / 107 / 24 / 168 / 1,154）、unseed 後の6表0件、rollback 6件、6表の削除を確認。隔離された使い捨ての Compose プロジェクトで実行。
+- 未検証: SQL Server の既定イメージ `:latest`（上記 CI では別タグを指定）、SQL Server の seed外データ保持・制約の詳細・文字化け、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows ホストでの Task/Compose 実行。Apple Silicon Mac 上の SQL Server はサポート対象外であり、実行未検証。
+
+SQL Server の実行検証用に [GitHub Actions](.github/workflows/sqlserver.yml) を用意しています。リポジトリ管理者が SQL Server の EULA に同意した場合のみ、Actions のリポジトリ変数 `MSSQL_ACCEPT_EULA` を `Y` に設定してください。未設定ではジョブをスキップします。ジョブは x64 Linux の使い捨てランナーで SQL Server 2022 CU27 GDR1 を起動し、migration、seed 件数、unseed、6段階の rollback を確認します。
+
+MariaDB / MySQL / PostgreSQL も [DB lifecycle workflow](.github/workflows/db-lifecycle.yml) の3ジョブで継続検証します。[初回の3ジョブ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47743301458)と [Task導入変更後のSQL Serverジョブ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47743301306)は、いずれも `ubuntu-24.04`（x64 Linux）で成功しました。各ジョブは上表の digest または SQL Server の固定タグを使用し、migration 6件、seed 6件と件数、unseed 後の0件、rollback 6件と6表の削除を確認します。ジョブ上限は各5分。CI の Task 3.55.0 は公式リリースのバイナリを SHA-256 照合して導入します。利用者の `DB_IMAGE` 既定値 `:latest` は変更しません。
 
 ## ライセンス・出典
 
