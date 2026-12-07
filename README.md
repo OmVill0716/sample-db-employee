@@ -29,6 +29,7 @@ taskfiles/db.yml          共通タスク定義（Submodule 利用時はアプ�
 compose/<engine>.yaml     DB別の Compose（employee-db / employee-db-migrate、sqlserver は employee-db-init も）
 compose/sqlserver-init.sql  SQL Server のDB・ログイン・ユーザー作成（sqlcmd で実行）
 migrations/<engine>/      スキーマ（goose SQL、履歴管理あり）
+docs/schema.md            共通ER図・テーブル詳細・DB別の実装差分
 seeds/<engine>/           日本向け架空テストデータ（goose SQL、履歴管理なし。生成物）
 scripts/generate_seed.py  元ダンプから seeds/ の4方言を再生成するスクリプト（保守者用）
 .env.example              設定例（.env にコピーして使う。.env はコミットしない）
@@ -87,6 +88,8 @@ task db:status            # コンテナ状態・イメージ実体・マイグ�
 DB製品ごとに別のボリュームを使います（`employee-db-data`＝mariadb、`employee-db-mysql-data`、`employee-db-postgres-data`、`employee-db-sqlserver-data`。実際の名前は `<Composeプロジェクト名>_` が前に付く）。`DB_ENGINE` を変えて `task db:start` すると、`employee-db` コンテナが選択DBのイメージで作り直され、別のボリュームを使います。前のDBのボリュームは流用も削除もされず、`DB_ENGINE` を戻すと元のデータが使えます。
 
 ## データ
+
+6テーブルの関係と各列の意味は [データベース構造](docs/schema.md) を参照してください。
 
 テーブル構成は元 DDL と同じ6テーブル（employees、departments、dept_emp、dept_manager、titles、salaries）です。カラム名・NULL 可否・主キー列・インデックス名・外部キー（制約名と、`dept_emp` の同一内容の2本を含む）は全DBで元 DDL に揃えています。DB別の差分:
 
