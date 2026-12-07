@@ -178,6 +178,8 @@ includes:
 
 SQL Server の実行検証用に [GitHub Actions](.github/workflows/sqlserver.yml) を用意しています。リポジトリ管理者が SQL Server の EULA に同意した場合のみ、Actions のリポジトリ変数 `MSSQL_ACCEPT_EULA` を `Y` に設定してください。未設定ではジョブをスキップします。ジョブは x64 Linux の使い捨てランナーで SQL Server 2022 CU27 GDR1 を起動し、migration、seed 件数、unseed、6段階の rollback を確認します。
 
+MariaDB / MySQL / PostgreSQL も [DB lifecycle workflow](.github/workflows/db-lifecycle.yml) の3ジョブで継続検証します。[初回の3ジョブ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47743301458)と [Task導入変更後のSQL Serverジョブ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47743301306)は、いずれも `ubuntu-24.04`（x64 Linux）で成功しました。各ジョブは上表の digest または SQL Server の固定タグを使用し、migration 6件、seed 6件と件数、unseed 後の0件、rollback 6件と6表の削除を確認します。ジョブ上限は各5分。CI の Task 3.55.0 は公式リリースのバイナリを SHA-256 照合して導入します。利用者の `DB_IMAGE` 既定値 `:latest` は変更しません。
+
 ## ライセンス・出典
 
 - 原典由来のスキーマ・データおよび改変物（`migrations/`、`seeds/`）: CC BY-SA 3.0 Unported
