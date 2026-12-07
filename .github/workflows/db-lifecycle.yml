@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: MIT
+name: DB lifecycle
+
+on:
+  pull_request:
+  push:
+    branches:
+      - ci/sqlserver-github-actions
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: mariadb
+            image: mariadb@sha256:396c449ce655b679f6abca2ecbcf7c2dfe1df233b3f22d83f2db17d5fcd1006c
+          - engine: mysql
+            image: mysql@sha256:144d9b5b956be348519c6f034d80eb62757c737a5b8991fb4e49bb941b28939d
+          - engine: postgres
+            image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    env:
+      DB_ENGINE: ${{ matrix.engine }}
+      DB_IMAGE: ${{ matrix.image }}
+      COMPOSE_PROJECT_NAME: employee-${{ matrix.engine }}-ci-${{ github.run_id }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+      - name: Install Task
+        run: bash .github/scripts/install-task.sh
+      - name: Exercise migrations and seed lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DB_PASSWORD="E$(openssl rand -hex 20)!a1"
+          export DB_ROOT_PASSWORD="S$(openssl rand -hex 20)!a1"
+          compose="compose/${DB_ENGINE}.yaml"
+
+          db_query() {
+            case "$DB_ENGINE" in
+              mariadb)
+                docker compose -f "$compose" exec -T -e MYSQL_PWD="$DB_PASSWORD" \
+                  employee-db mariadb -h 127.0.0.1 -u employee -D employee -N -B -e "$1"
+                ;;
+              mysql)
+                docker compose -f "$compose" exec -T -e MYSQL_PWD="$DB_PASSWORD" \
+                  employee-db mysql -h 127.0.0.1 -u employee -D employee -N -B -e "$1"
+                ;;
+              postgres)
+                docker compose -f "$compose" exec -T -e PGPASSWORD="$DB_PASSWORD" \
+                  employee-db psql -h 127.0.0.1 -U employee -d employee \
+                  -v ON_ERROR_STOP=1 -At -c "$1"
+                ;;
+            esac
+          }
+
+          counts_sql="SELECT CONCAT_WS('|',
+            (SELECT COUNT(*) FROM employees),
+            (SELECT COUNT(*) FROM departments),
+            (SELECT COUNT(*) FROM dept_emp),
+            (SELECT COUNT(*) FROM dept_manager),
+            (SELECT COUNT(*) FROM titles),
+            (SELECT COUNT(*) FROM salaries));"
+
+          task db:image
+          task db:start
+          task db:migrate
+          task db:seed
+          counts="$(db_query "$counts_sql")"
+          test "$counts" = '100|9|107|24|168|1154' || {
+            echo "Unexpected seed counts: $counts" >&2
+            exit 1
+          }
+
+          task --yes db:unseed
+          counts="$(db_query "$counts_sql")"
+          test "$counts" = '0|0|0|0|0|0' || {
+            echo "Unexpected counts after unseed: $counts" >&2
+            exit 1
+          }
+
+          for _ in {1..6}; do task db:rollback; done
+          if [ "$DB_ENGINE" = postgres ]; then schema=public; else schema=employee; fi
+          tables="$(db_query "SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema = '$schema'
+              AND table_name IN ('employees', 'departments', 'dept_emp',
+                                 'dept_manager', 'titles', 'salaries');")"
+          test "$tables" = 0 || {
+            echo "Tables remain after rollback: $tables" >&2
+            exit 1
+          }
+      - name: Show database logs on failure
+        if: failure()
+        run: docker compose -f "compose/${DB_ENGINE}.yaml" logs --tail=100 employee-db
