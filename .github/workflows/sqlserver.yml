@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: MIT
+name: SQL Server lifecycle
+
+on:
+  pull_request:
+  push:
+    branches:
+      - ci/sqlserver-github-actions
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlserver:
+    # The repository owner must explicitly set the repository variable to Y
+    # after accepting the SQL Server EULA. An unset variable skips this job.
+    if: vars.MSSQL_ACCEPT_EULA == 'Y'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DB_ENGINE: sqlserver
+      DB_IMAGE: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
+      MSSQL_ACCEPT_EULA: ${{ vars.MSSQL_ACCEPT_EULA }}
+      COMPOSE_PROJECT_NAME: employee-sqlserver-ci-${{ github.run_id }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Install Task
+        run: |
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Exercise migrations and seed lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DB_PASSWORD="E$(openssl rand -hex 20)!a1"
+          export DB_ROOT_PASSWORD="S$(openssl rand -hex 20)!a1"
+
+          sqlcmd() {
+            docker compose -f compose/sqlserver.yaml exec -T \
+              -e SQLCMDPASSWORD="$DB_PASSWORD" employee-db \
+              /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U employee \
+              -d employee -b -Q "$1"
+          }
+
+          task db:image
+          task db:start
+          task db:migrate
+          task db:seed
+          sqlcmd "
+            IF (SELECT COUNT(*) FROM employees) <> 100 THROW 50000, 'employees count', 1;
+            IF (SELECT COUNT(*) FROM departments) <> 9 THROW 50000, 'departments count', 1;
+            IF (SELECT COUNT(*) FROM dept_emp) <> 107 THROW 50000, 'dept_emp count', 1;
+            IF (SELECT COUNT(*) FROM dept_manager) <> 24 THROW 50000, 'dept_manager count', 1;
+            IF (SELECT COUNT(*) FROM titles) <> 168 THROW 50000, 'titles count', 1;
+            IF (SELECT COUNT(*) FROM salaries) <> 1154 THROW 50000, 'salaries count', 1;
+          "
+
+          task --yes db:unseed
+          sqlcmd "
+            IF (SELECT COUNT(*) FROM employees) <> 0 THROW 50000, 'employees after unseed', 1;
+            IF (SELECT COUNT(*) FROM departments) <> 0 THROW 50000, 'departments after unseed', 1;
+            IF (SELECT COUNT(*) FROM dept_emp) <> 0 THROW 50000, 'dept_emp after unseed', 1;
+            IF (SELECT COUNT(*) FROM dept_manager) <> 0 THROW 50000, 'dept_manager after unseed', 1;
+            IF (SELECT COUNT(*) FROM titles) <> 0 THROW 50000, 'titles after unseed', 1;
+            IF (SELECT COUNT(*) FROM salaries) <> 0 THROW 50000, 'salaries after unseed', 1;
+          "
+
+          for _ in {1..6}; do task db:rollback; done
+          sqlcmd "
+            IF EXISTS (
+              SELECT 1 FROM sys.tables
+              WHERE name IN ('employees', 'departments', 'dept_emp',
+                             'dept_manager', 'titles', 'salaries')
+            ) THROW 50000, 'tables remain after rollback', 1;
+          "
+      - name: Show database logs on failure
+        if: failure()
+        run: docker compose -f compose/sqlserver.yaml logs --tail=100 employee-db
