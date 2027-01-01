@@ -27,11 +27,20 @@ MariaDB、MySQL、PostgreSQL を [Microsoft のネイティブ WSL Containers](h
 
 - `task db:image` で選択されたバックエンドとイメージを確認できます。レジストリから取得できない環境では、取得できる端末で用意したアーカイブを `wslc load -i <archive.tar>` で取り込み、`wslc image ls` に表示される名前を `DB_IMAGE`（DB）または `GOOSE_IMAGE`（goose）に指定できます。
 - リソースの名前には `<COMPOSE_PROJECT_NAME>-<DB_ENGINE>`（プロジェクト名の既定値は `sample-db-employee`）が付きます。DB コンテナは `-db`、ネットワークは `-net`、データボリュームは `-data` です。別の用途や設定で使う場合はプロジェクト名を分け、同時に起動する場合は公開ポートも分けてください。
-- SQL Server は `DB_BACKEND=compose` で利用します。ネイティブ WSL Containers での SQL Server、Windows ARM64、Docker Desktop の WSL 統合は今回の検証範囲外です。
+- SQL Server を共通タスクで使う場合は `DB_BACKEND=compose` を指定します。ネイティブ環境での直接実行は下記を参照してください。Windows ARM64 と Docker Desktop の WSL 統合は未検証です。
 
 2027-01-01 に Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Go Task `3.54.0`、Python `3.13.18` で確認しました。チェックアウトは Windows の NTFS 上に置き、migration と seed を読み取り専用の `virtiofs`（`drvfs`）マウントで goose に渡しました。Docker Hub と GHCR からの直接取得はこの環境で TLS ハンドシェイクがタイムアウトしたため、上表の3 DB の digest と goose `v3.30.2` を Windows 側で取得し、`wslc load` で取り込みました。
 
 MariaDB・MySQL・PostgreSQL では、6表の件数（100 / 9 / 107 / 24 / 168 / 1,154）、日本語の氏名・部署名・役職名、孤児参照0件、従業員・部署の CRUD、外部キーによる不正な追加・削除の拒否を確認しました。さらに unseed 後の全0件、seed の再投入、rollback 6回後の6表削除、再マイグレーションと再投入、停止・再起動後のデータ保持を確認しました。
+
+#### SQL Server を `wslc` で直接実行した検証
+
+2027-01-01 に、上記と同じ Windows x64 / `wslc` 3.0.5.0 で SQL Server 2022 CU27 GDR1 Developer Edition（`16.0.4305.5`）を実行しました。検証したリポジトリの SHA は `bb0709736b093b4ca2eb7faef73626f493c7a470ad9727c70292afa009bc9991` です。`DB_BACKEND=wslc` の共通タスクで利用できるのは MariaDB・MySQL・PostgreSQL です。
+
+- 既存 CI と同じ固定イメージ `mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04`（`sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718`）を使用しました。`wslc pull` は TLS ハンドシェイクでタイムアウトしたため、Windows 側から取得したアーカイブを `wslc load` で取り込みました。
+- 利用者本人の使用許諾への同意後、`wslc run` で専用の内部ネットワークと名前付きボリュームを使って起動しました。ホストへのポート公開なしで、別コンテナの `sqlcmd` から `employee-db:1433` に接続し、`compose/sqlserver-init.sql` で初期化しました。
+- goose `v3.30.2` のコンテナから既存の `migrations/sqlserver/` と `seeds/sqlserver/` を実行し、6表・1,562件（100 / 9 / 107 / 24 / 168 / 1,154）、日本語の氏名・部署名・役職名、外部キー7件、孤児参照0件、不正な参照を持つ行の追加拒否を確認しました。
+- 従業員・部署の CRUD と、所属履歴から参照されている場合の削除拒否を確認しました。バックアップを検証してから、unseed 後の全0件、再投入、6段階の rollback 後の対象表0件、再構築、再起動後の1,562件の保持まで確認しました。
 
 ## 構成
 
@@ -198,7 +207,7 @@ includes:
 - Submodule 利用: 一時ディレクトリで `git submodule add` した呼び出し元で、`${DB_ENGINE}` を展開する Compose include と Taskfile include により、同一プロジェクトの DB へ mariadb → mysql → postgres の順に start/migrate/seed し、アプリコンテナから `employee-db` へ接続できることを確認。切替後に mariadb へ戻してデータが残っていること、DB別のボリュームが別々に作られることを確認。
 - Submodule の別名配置: 一時コピーを `vendor/people-database` として追加し、親アプリの `.env` で `DB_ENGINE=mysql` を指定。親アプリの `task db:start/migrate/seed/status` で6表作成・従業員100件・給与履歴1,154件を確認。別名配置では `task db:image` のDB種別表示が `.env` と一致しない問題が見つかり、`taskfiles/db.yml` を修正して再確認した。
 - sqlserver（**2026-12-07、GitHub Actions `ubuntu-24.04` / x64 Linux**）: [実行ログ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47740342597)で SQL Server 2022 CU27 GDR1 の起動と `employee-db-init`、migration 6件、seed 6件、6表の件数（100 / 9 / 107 / 24 / 168 / 1,154）、unseed 後の6表0件、rollback 6件、6表の削除を確認。隔離された使い捨ての Compose プロジェクトで実行。
-- 未検証: SQL Server の既定イメージ `:latest`（上記 CI では別タグを指定）、SQL Server の seed外データ保持・制約の詳細・文字化け、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows ホストでの Task/Compose 実行。Apple Silicon Mac 上の SQL Server はサポート対象外であり、実行未検証。
+- 未検証: SQL Server の既定イメージ `:latest`、unseed 時の seed 外データ保持、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows ホストでの Task/Compose 実行。SQL Server の日本語と参照整合性は上記の `wslc` 直接実行で確認済み。Apple Silicon Mac 上の SQL Server はサポート対象外であり、実行未検証。
 
 SQL Server の実行検証用に [GitHub Actions](.github/workflows/sqlserver.yml) を用意しています。リポジトリ管理者が SQL Server の EULA に同意した場合のみ、Actions のリポジトリ変数 `MSSQL_ACCEPT_EULA` を `Y` に設定してください。未設定ではジョブをスキップします。ジョブは x64 Linux の使い捨てランナーで SQL Server 2022 CU27 GDR1 を起動し、migration、seed 件数、unseed、6段階の rollback を確認します。
 
