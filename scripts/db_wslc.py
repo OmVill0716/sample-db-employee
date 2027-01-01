@@ -9,11 +9,19 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 import time
+from urllib.parse import quote
 
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER_LABEL = "org.sample-db-employee.project"
-PORTS = {"mariadb": 3306, "mysql": 3306, "postgres": 5432}
+PORTS = {"mariadb": 3306, "mysql": 3306, "postgres": 5432, "sqlserver": 1433}
+DATA_DIRS = {
+    "mariadb": "/var/lib/mysql",
+    "mysql": "/var/lib/mysql",
+    "postgres": "/var/lib/postgresql",
+    "sqlserver": "/var/opt/mssql",
+}
+SQLCMD = "/opt/mssql-tools18/bin/sqlcmd"
 HEALTH = {
     "mariadb": "healthcheck.sh --connect --innodb_initialized",
     "mysql": (
@@ -21,6 +29,10 @@ HEALTH = {
         """-D "$MYSQL_DATABASE" -e 'SELECT 1' >/dev/null"""
     ),
     "postgres": """pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null""",
+    "sqlserver": (
+        f'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" {SQLCMD} '
+        "-C -S localhost -U sa -b -Q 'SELECT 1' >/dev/null"
+    ),
 }
 GOOSE_ACTIONS = {
     "migrate": ("up",),
@@ -68,7 +80,8 @@ class Database:
     def __init__(self, engine):
         self.engine = engine
         self.port = PORTS[engine]
-        self.image = setting("DB_IMAGE", f"{engine}:latest")
+        repository = "mcr.microsoft.com/mssql/server" if engine == "sqlserver" else engine
+        self.image = setting("DB_IMAGE", f"{repository}:latest")
         self.goose_image = setting("GOOSE_IMAGE", "ghcr.io/pressly/goose:v3.30.2")
         self.project = setting("COMPOSE_PROJECT_NAME", "sample-db-employee")
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", self.project):
@@ -109,6 +122,18 @@ class Database:
             }
         if not self.root_password:
             raise ValueError("DB_ROOT_PASSWORD is required (see .env.example)")
+        if self.engine == "sqlserver":
+            identifiers = (self.name, self.user)
+            if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) for name in identifiers):
+                raise ValueError("SQL Server DB_NAME and DB_USER must be plain SQL identifiers")
+            if "'" in self.password or "$(" in self.password:
+                raise ValueError("SQL Server DB_PASSWORD must not contain an apostrophe or a sqlcmd variable")
+            return {
+                "ACCEPT_EULA": setting("MSSQL_ACCEPT_EULA"),
+                "MSSQL_PID": setting("MSSQL_PID", "Developer"),
+                "MSSQL_SA_PASSWORD": self.root_password,
+                "DB_NAME": self.name, "DB_USER": self.user, "DB_PASSWORD": self.password,
+            }
         prefix = self.engine.upper()
         return {
             f"{prefix}_DATABASE": self.name, f"{prefix}_USER": self.user,
@@ -130,6 +155,8 @@ class Database:
 
     def start(self):
         variables = self.db_environment()
+        if self.engine == "sqlserver" and variables["ACCEPT_EULA"] != "Y":
+            raise ValueError("The user must set MSSQL_ACCEPT_EULA=Y to accept the SQL Server EULA")
         existing = self.inspect_owned("container", self.container)
         if existing:
             config = existing["Config"]
@@ -149,10 +176,10 @@ class Database:
                 wslc("network", "create", "--label", self.owner, self.network)
             if not self.inspect_owned("volume", self.volume):
                 wslc("volume", "create", "--label", self.owner, self.volume)
-            target = "/var/lib/postgresql" if self.engine == "postgres" else "/var/lib/mysql"
-            command = () if self.engine == "postgres" else (
-                "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci",
-            )
+            target = DATA_DIRS[self.engine]
+            command = ()
+            if self.engine in ("mariadb", "mysql"):
+                command = ("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci")
             run_image(
                 [
                     "--detach", "--name", self.container, "--label", self.owner,
@@ -166,6 +193,23 @@ class Database:
                 variables, self.image, *command,
             )
         self.wait_until_ready()
+        if self.engine == "sqlserver":
+            self.initialize_sqlserver()
+
+    def initialize_sqlserver(self):
+        # Use the same idempotent initialization SQL as the Compose backend.
+        source = ROOT / "compose" / "sqlserver-init.sql"
+        run_image(
+            [
+                "--rm", "--network", self.network, "--entrypoint", SQLCMD,
+                "--mount", f"type=bind,source={source},target=/init.sql,readonly",
+            ],
+            {
+                "SQLCMDPASSWORD": self.root_password,
+                "DB_NAME": self.name, "DB_USER": self.user, "DB_PASSWORD": self.password,
+            },
+            self.image, "-C", "-S", "employee-db", "-U", "sa", "-b", "-i", "/init.sql",
+        )
 
     def stop(self):
         instance = self.inspect_owned("container", self.container)
@@ -182,6 +226,12 @@ class Database:
             dsn = (
                 f"postgres://{self.user}:{self.password}@employee-db:{self.port}/"
                 f"{self.name}?sslmode=disable"
+            )
+        elif self.engine == "sqlserver":
+            driver = "mssql"
+            dsn = (
+                f"sqlserver://{self.user}:{quote(self.password, safe='')}@employee-db:{self.port}"
+                f"?database={self.name}&TrustServerCertificate=true"
             )
         else:
             driver = "mysql"
@@ -217,11 +267,9 @@ class Database:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engine", choices=(*PORTS, "sqlserver"))
+    parser.add_argument("engine", choices=tuple(PORTS))
     parser.add_argument("action", choices=("image", "start", "stop", *GOOSE_ACTIONS))
     args = parser.parse_args([setting("EMPLOYEE_WSLC_ENGINE"), setting("EMPLOYEE_WSLC_ACTION")])
-    if args.engine == "sqlserver":
-        parser.error("SQL Server is not supported by the native WSL Containers backend; use Docker Compose")
     try:
         database = Database(args.engine)
         if args.action in ("migrate", "rollback", "seed", "unseed"):
