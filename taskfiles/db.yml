@@ -13,13 +13,96 @@ vars:
   # Shell environment wins; otherwise use the caller's root dotenv value.
   DB_ENGINE:
     sh: 'printf "%s" "${DB_ENGINE:-{{.DB_ENGINE | default "mariadb"}}}"'
-  DB_COMPOSE_FILE: '{{.DB_COMPOSE_FILE | default (print .TASKFILE_DIR "/../compose/" .DB_ENGINE ".yaml")}}'
+  DB_BACKEND:
+    sh: |
+      case "${DB_BACKEND:-{{if eq .DB_BACKEND "compose"}}compose{{else if eq .DB_BACKEND "wslc"}}wslc{{else if eq (.DB_BACKEND | default "auto") "auto"}}auto{{else}}invalid{{end}}}" in
+        compose) printf compose ;;
+        wslc) printf wslc ;;
+        auto)
+          if [ '{{OS}}' = windows ] && command -v wslc.exe >/dev/null 2>&1 &&
+             ! docker compose version >/dev/null 2>&1; then
+            printf wslc
+          else
+            printf compose
+          fi ;;
+        *) echo 'DB_BACKEND: auto / compose / wslc' >&2; exit 1 ;;
+      esac
+  DEFAULT_DB_COMPOSE_FILE: '{{.TASKFILE_DIR}}/../compose/{{.DB_ENGINE}}.yaml'
+  DB_COMPOSE_FILE: '{{.DB_COMPOSE_FILE | default .DEFAULT_DB_COMPOSE_FILE}}'
   COMPOSE: docker compose -f "{{.DB_COMPOSE_FILE}}"
   DB_SERVICE: employee-db
   MIGRATE_SERVICE: employee-db-migrate
   INIT_SERVICE: employee-db-init
 
 tasks:
+  start:
+    desc: DBコンテナを起動し、ヘルスチェック成功まで待つ
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_start{{end}}'
+        vars: {DB_ACTION: start}
+
+
+  stop:
+    desc: DBコンテナを停止する（コンテナ・データボリュームは削除しない）
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_stop{{end}}'
+        vars: {DB_ACTION: stop}
+
+
+  migrate:
+    desc: 未適用のマイグレーションをすべて適用する（goose up）
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_migrate{{end}}'
+        vars: {DB_ACTION: migrate}
+
+
+  rollback:
+    desc: 最後に適用したマイグレーションを1つ戻す（goose down）
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_rollback{{end}}'
+        vars: {DB_ACTION: rollback}
+
+
+  seed:
+    desc: 日本向け架空テストデータを投入する（goose -no-versioning、seeds/<DB_ENGINE>）
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_seed{{end}}'
+        vars: {DB_ACTION: seed}
+
+
+  unseed:
+    desc: 生成済みseedの主キーに一致するデータだけを削除する
+    prompt: 共通6テーブルからseedの主キーに一致するデータを削除します（変更済みのseed行も対象）。続行しますか？
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_unseed{{end}}'
+        vars: {DB_ACTION: unseed}
+
+
+  status:
+    desc: 起動中DBコンテナの状態・イメージ実体とマイグレーション履歴を表示する
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_status{{end}}'
+        vars: {DB_ACTION: status}
+
+
+  image:
+    desc: 設定上のイメージ名を表示する。起動中の実体は db:status で確認
+    cmds:
+      - task: '{{if eq .DB_BACKEND "wslc"}}_wslc{{else}}_compose_image{{end}}'
+        vars: {DB_ACTION: image}
+
+  _wslc:
+    internal: true
+    silent: true
+    preconditions:
+      - sh: '{{if eq .DB_COMPOSE_FILE .DEFAULT_DB_COMPOSE_FILE}}true{{else}}false{{end}}'
+        msg: 'ネイティブ WSL Containers では DB_COMPOSE_FILE を指定できません。README の WSL Containers の利用手順を参照してください。'
+    env:
+      EMPLOYEE_WSLC_ENGINE: '{{.DB_ENGINE}}'
+      EMPLOYEE_WSLC_ACTION: '{{.DB_ACTION}}'
+    cmds:
+      - 'python "{{.TASKFILE_DIR}}/../scripts/db_wslc.py"'
+
   _check:
     internal: true
     preconditions:
@@ -33,8 +116,8 @@ tasks:
       - sh: '[ -f "{{.DB_COMPOSE_FILE}}" ]'
         msg: 'Compose ファイルが見つかりません: {{.DB_COMPOSE_FILE}}'
 
-  start:
-    desc: DBコンテナを起動し、ヘルスチェック成功まで待つ
+  _compose_start:
+    internal: true
     deps: [_check]
     cmds:
       - '{{.COMPOSE}} up -d --wait {{.DB_SERVICE}}'
@@ -45,39 +128,38 @@ tasks:
           {{.COMPOSE}} run --rm {{.INIT_SERVICE}}
         fi
 
-  stop:
-    desc: DBコンテナを停止する（コンテナ・データボリュームは削除しない）
+  _compose_stop:
+    internal: true
     deps: [_check]
     cmds:
       - '{{.COMPOSE}} stop {{.DB_SERVICE}}'
 
-  migrate:
-    desc: 未適用のマイグレーションをすべて適用する（goose up）
+  _compose_migrate:
+    internal: true
     deps: [_check]
     cmds:
       - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} up'
 
-  rollback:
-    desc: 最後に適用したマイグレーションを1つ戻す（goose down）
+  _compose_rollback:
+    internal: true
     deps: [_check]
     cmds:
       - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} down'
 
-  seed:
-    desc: 日本向け架空テストデータを投入する（goose -no-versioning、seeds/<DB_ENGINE>）
+  _compose_seed:
+    internal: true
     deps: [_check]
     cmds:
       - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} -dir /seeds -no-versioning up'
 
-  unseed:
-    desc: 生成済みseedの主キーに一致するデータだけを削除する
+  _compose_unseed:
+    internal: true
     deps: [_check]
-    prompt: 共通6テーブルからseedの主キーに一致するデータを削除します（変更済みのseed行も対象）。続行しますか？
     cmds:
       - '{{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} -dir /seeds -no-versioning reset'
 
-  status:
-    desc: 起動中DBコンテナの状態・イメージ実体とマイグレーション履歴を表示する
+  _compose_status:
+    internal: true
     deps: [_check]
     silent: true
     cmds:
@@ -97,8 +179,8 @@ tasks:
         echo '== migrations (goose status) =='
         {{.COMPOSE}} run --rm {{.MIGRATE_SERVICE}} status
 
-  image:
-    desc: 設定上のイメージ名（Compose変数展開後）を表示する。起動中の実体は db:status で確認
+  _compose_image:
+    internal: true
     deps: [_check]
     silent: true
     cmds:
