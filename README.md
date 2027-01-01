@@ -21,6 +21,14 @@
 
 MariaDB / MySQL / PostgreSQL の検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。SQL Server の検証環境は下記の GitHub Actions。
 
+### Windows のネイティブ WSL Containers での確認（2027-01-01）
+
+Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Windows 側の Go Task `3.54.0` で、実装の基準コミット `875980cf09c128f062cdbaddcd52af3562b9291425b684fe4a4c049a19bebfe4` を確認しました。対象は [Microsoft のネイティブ WSL Containers](https://learn.microsoft.com/ja-jp/windows/wsl/wsl-container) です。Docker Desktop の WSL 統合は今回の検証範囲外です。
+
+- Windows の NTFS 上にあるチェックアウトを Linux コンテナの `/repo` に読み取り専用でバインドマウントし、Taskfile と seed SQL を読めることを確認しました。コンテナは `x86_64`、マウントは `virtiofs`（`drvfs`）でした。
+- この環境には `docker` がなく、`wslc compose version` は `compose` を認識しません。MariaDB / MySQL / PostgreSQL の `task db:image` は既存の `docker compose` 呼び出しで止まりました。`wslc pull` による Docker Hub と GHCR からの検証用イメージ取得も TLS ハンドシェイクでタイムアウトしました。
+- ネイティブ WSL Containers での DB ライフサイクル、データ件数・日本語・参照整合性、Submodule の接続は未検証です。既存の Docker Compose 環境での手順は下記を参照してください。
+
 ## 構成
 
 ```text
