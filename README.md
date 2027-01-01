@@ -10,24 +10,26 @@
 | `sqlserver` | **実行検証済み（2026-12-07、x64 Linux CI）** | `mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04`。既定の `:latest` は実行未検証 |
 
 - 操作入口: [Task](https://taskfile.dev/)（`task db:*`）
-- 実行環境: Docker Compose（DB とマイグレーターをコンテナで実行）
+- 実行環境: Docker Compose、または Windows のネイティブ WSL Containers（DB とマイグレーターをコンテナで実行）
 - マイグレーター: [goose](https://github.com/pressly/goose) 公式コンテナ `ghcr.io/pressly/goose:v3.30.2`（SQL の Up/Down）
 
 ## 必要なツール
 
-- Docker（Compose v2 以降。`include` を使う Submodule 利用には Compose 2.20 以降）
+- Docker（Compose v2 以降。`include` を使う Submodule 利用には Compose 2.20 以降）、または後述の WSL Containers
 - Go Task v3（Task 自体の利用に Go SDK は不要）
 - SQL Server を使う場合: Microsoft がサポートする **x86-64 Linux ホスト**。arm64（Apple Silicon 等）はエミュレーションを含めサポート対象外
 
 MariaDB / MySQL / PostgreSQL の検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。SQL Server の検証環境は下記の GitHub Actions。
 
-### Windows のネイティブ WSL Containers での確認（2027-01-01）
+### Windows のネイティブ WSL Containers
 
-Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Windows 側の Go Task `3.54.0` で、実装の基準コミット `0694b7d55d71fe9e57d3840e2640578a299ea38f2458c1dea7239b134db2658b` を確認しました。対象は [Microsoft のネイティブ WSL Containers](https://learn.microsoft.com/ja-jp/windows/wsl/wsl-container) です。Docker Desktop の WSL 統合は今回の検証範囲外です。
+MariaDB、MySQL、PostgreSQL を [Microsoft のネイティブ WSL Containers](https://learn.microsoft.com/ja-jp/windows/wsl/wsl-container) で起動できます。Windows 側の PATH に `wslc.exe`、Go Task v3、Python 3.10 以上（`python` コマンド）を用意し、単独利用の手順と同じ `task db:*` を実行します。Windows で両方の CLI を使える場合、自動選択は Docker Compose を優先します。ネイティブ WSL Containers を指定する場合は `.env` に `DB_BACKEND=wslc` を設定してください。
 
-- Windows の NTFS 上にあるチェックアウトを Linux コンテナの `/repo` に読み取り専用でバインドマウントし、Taskfile と seed SQL を読めることを確認しました。コンテナは `x86_64`、マウントは `virtiofs`（`drvfs`）でした。
-- この環境には `docker` がなく、`wslc compose version` は `compose` を認識しません。MariaDB / MySQL / PostgreSQL の `task db:image` は既存の `docker compose` 呼び出しで止まりました。`wslc pull` による Docker Hub と GHCR からの検証用イメージ取得も TLS ハンドシェイクでタイムアウトしました。
-- ネイティブ WSL Containers での DB ライフサイクル、データ件数・日本語・参照整合性、Submodule の接続は未検証です。既存の Docker Compose 環境での手順は下記を参照してください。
+- `task db:image` で選択されたバックエンドとイメージを確認できます。レジストリから取得できない環境では、取得できる端末で用意したアーカイブを `wslc load -i <archive.tar>` で取り込み、`wslc image ls` に表示される名前を `DB_IMAGE`（DB）または `GOOSE_IMAGE`（goose）に指定できます。
+- リソースの名前には `<COMPOSE_PROJECT_NAME>-<DB_ENGINE>`（プロジェクト名の既定値は `sample-db-employee`）が付きます。DB コンテナは `-db`、ネットワークは `-net`、データボリュームは `-data` です。別の用途や設定で使う場合はプロジェクト名を分け、同時に起動する場合は公開ポートも分けてください。
+- SQL Server は `DB_BACKEND=compose` で利用します。ネイティブ WSL Containers での SQL Server、Windows ARM64、Docker Desktop の WSL 統合は今回の検証範囲外です。
+
+2027-01-01 に Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Go Task `3.54.0`、Python `3.13.18` で確認しました。チェックアウトは Windows の NTFS 上に置き、migration と seed を読み取り専用の `virtiofs`（`drvfs`）マウントで goose に渡しました。Docker Hub と GHCR からの直接取得はこの環境で TLS ハンドシェイクがタイムアウトしたため、上表の3 DB の digest と goose `v3.30.2` を Windows 側で取得し、`wslc load` で取り込みました。3 DB とも migration・seed・status と6表の件数（計1,562件）、日本語の値、外部キーによる孤児行の拒否を確認しました。
 
 ## 構成
 
@@ -61,6 +63,7 @@ task db:status            # コンテナ状態・イメージ実体・マイグ�
 
 | 変数 | 既定値 | 説明 |
 | --- | --- | --- |
+| `DB_BACKEND` | `auto` | `compose` または `wslc`。自動選択では Windows で `wslc.exe` があり `docker compose version` が失敗する場合に `wslc` を使用 |
 | `DB_ENGINE` | `mariadb` | DB 種別。`compose/<DB_ENGINE>.yaml`・`migrations/<DB_ENGINE>/`・`seeds/<DB_ENGINE>/` に対応。シェル環境変数で上書き可（例: `DB_ENGINE=postgres task db:start`） |
 | `DB_IMAGE` | 選択DBの `:latest` | DB イメージ。未設定または空なら `mariadb:latest` / `mysql:latest` / `postgres:latest` / `mcr.microsoft.com/mssql/server:latest`。再現性が必要ならタグを固定する。選択DBと異なる製品のイメージを指定しないこと |
 | `DB_NAME` / `DB_USER` | `employee` | DB 名・アプリ用ユーザー |
@@ -84,7 +87,7 @@ task db:status            # コンテナ状態・イメージ実体・マイグ�
 | `task db:seed` | テストデータを投入（`goose -no-versioning up`）。投入対象の主キーが既にある場合は重複エラーになる |
 | `task db:unseed` | seedに含まれる主キーの行だけを削除（確認あり。`--yes` で省略可）。アプリが追加した別の主キーの行は残る |
 | `task db:status` | 起動中コンテナの状態、イメージ ID・digest、`goose status` を表示 |
-| `task db:image` | 設定上のイメージ名（Compose 変数展開後、`docker compose config --images`）を表示 |
+| `task db:image` | 設定上のイメージ名を表示（Compose では `docker compose config --images` を使用） |
 
 ### イメージの確認
 
@@ -164,6 +167,10 @@ includes:
 アプリ側 `.env` に `.env.example` と同じ変数を設定し、`task db:start`、`task db:migrate`、`task db:seed` を実行します。アプリコンテナからはホスト名 `employee-db`、ポート 3306（mariadb / mysql）・5432（postgres）・1433（sqlserver）で接続できます。
 
 アプリ固有のテーブルは各アプリのマイグレーションで管理し、共通6テーブルの作成・変更・初期データ投入をアプリ側で重複して行わないでください。
+
+### ネイティブ WSL Containers の親プロジェクト
+
+親の Taskfile で `dotenv: ['.env']` を指定し、`taskfiles/db.yml` を実際の Submodule のパスから include します。ネイティブ WSL Containers では Compose include が使えないため、Taskfile の `DB_COMPOSE_FILE` は指定せず、親の `.env` で `DB_BACKEND=wslc` と親固有の `COMPOSE_PROJECT_NAME` を設定します。親側のアプリコンテナを `wslc run --network <project>-<engine>-net ...` で同じネットワークに参加させると、`employee-db` と DB ごとのコンテナ内ポートで接続できます。
 
 ## 初期化・復旧
 
