@@ -29,7 +29,9 @@ MariaDB、MySQL、PostgreSQL を [Microsoft のネイティブ WSL Containers](h
 - リソースの名前には `<COMPOSE_PROJECT_NAME>-<DB_ENGINE>`（プロジェクト名の既定値は `sample-db-employee`）が付きます。DB コンテナは `-db`、ネットワークは `-net`、データボリュームは `-data` です。別の用途や設定で使う場合はプロジェクト名を分け、同時に起動する場合は公開ポートも分けてください。
 - SQL Server は `DB_BACKEND=compose` で利用します。ネイティブ WSL Containers での SQL Server、Windows ARM64、Docker Desktop の WSL 統合は今回の検証範囲外です。
 
-2027-01-01 に Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Go Task `3.54.0`、Python `3.13.18` で確認しました。チェックアウトは Windows の NTFS 上に置き、migration と seed を読み取り専用の `virtiofs`（`drvfs`）マウントで goose に渡しました。Docker Hub と GHCR からの直接取得はこの環境で TLS ハンドシェイクがタイムアウトしたため、上表の3 DB の digest と goose `v3.30.2` を Windows 側で取得し、`wslc load` で取り込みました。3 DB とも migration・seed・status と6表の件数（計1,562件）、日本語の値、外部キーによる孤児行の拒否を確認しました。
+2027-01-01 に Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Go Task `3.54.0`、Python `3.13.18` で確認しました。チェックアウトは Windows の NTFS 上に置き、migration と seed を読み取り専用の `virtiofs`（`drvfs`）マウントで goose に渡しました。Docker Hub と GHCR からの直接取得はこの環境で TLS ハンドシェイクがタイムアウトしたため、上表の3 DB の digest と goose `v3.30.2` を Windows 側で取得し、`wslc load` で取り込みました。
+
+MariaDB・MySQL・PostgreSQL では、6表の件数（100 / 9 / 107 / 24 / 168 / 1,154）、日本語の氏名・部署名・役職名、孤児参照0件、従業員・部署の CRUD、外部キーによる不正な追加・削除の拒否を確認しました。さらに unseed 後の全0件、seed の再投入、rollback 6回後の6表削除、再マイグレーションと再投入、停止・再起動後のデータ保持を確認しました。
 
 ## 構成
 
@@ -134,6 +136,8 @@ python3 -I scripts/generate_seed.py --dump /path/to/dump-employee-202612041551.s
 
 `sample-db-employee` は配置先の例で、ディレクトリ名は任意です（例: `vendor/people-database`）。別名で追加した場合は、下記のComposeとTaskfileの両方で、その配置先に合わせてパスを変更してください。
 
+親と Submodule の Git オブジェクト形式を揃えてください。SHA-256 のチェックアウトを追加する場合、新規の親リポジトリは `git init --object-format=sha256` で作成できます。現在の形式は `git rev-parse --show-object-format` で確認できます。
+
 ```sh
 git submodule add <this-repo-url> sample-db-employee
 ```
@@ -171,6 +175,8 @@ includes:
 ### ネイティブ WSL Containers の親プロジェクト
 
 親の Taskfile で `dotenv: ['.env']` を指定し、`taskfiles/db.yml` を実際の Submodule のパスから include します。ネイティブ WSL Containers では Compose include が使えないため、Taskfile の `DB_COMPOSE_FILE` は指定せず、親の `.env` で `DB_BACKEND=wslc` と親固有の `COMPOSE_PROJECT_NAME` を設定します。親側のアプリコンテナを `wslc run --network <project>-<engine>-net ...` で同じネットワークに参加させると、`employee-db` と DB ごとのコンテナ内ポートで接続できます。
+
+2027-01-01 に `vendor/people database` に配置した Submodule で、親の Taskfile から PostgreSQL を起動し、別コンテナから従業員100件・給与履歴1,154件を確認しました。同じ親の Compose include は Compose v5.8.1 の `config` で、SQL のマウント元とアプリの依存先を確認しました。
 
 ## 初期化・復旧
 
