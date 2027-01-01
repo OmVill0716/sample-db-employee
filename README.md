@@ -7,7 +7,7 @@
 | `mariadb` | **実行検証済み** | MariaDB 13.1.2 `mariadb@sha256:396c449ce655b679f6abca2ecbcf7c2dfe1df233b3f22d83f2db17d5fcd1006c` |
 | `mysql` | **実行検証済み** | MySQL 26.10.0 `mysql@sha256:144d9b5b956be348519c6f034d80eb62757c737a5b8991fb4e49bb941b28939d` |
 | `postgres` | **実行検証済み** | PostgreSQL 19.0 `postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e` |
-| `sqlserver` | **実行検証済み（2026-12-07、x64 Linux CI）** | `mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04`。既定の `:latest` は実行未検証 |
+| `sqlserver` | **実行検証済み（x64 Linux CI / Windows x64 WSL Containers）** | `mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04`。既定の `:latest` は実行未検証 |
 
 - 操作入口: [Task](https://taskfile.dev/)（`task db:*`）
 - 実行環境: Docker Compose、または Windows のネイティブ WSL Containers（DB とマイグレーターをコンテナで実行）
@@ -19,28 +19,30 @@
 - Go Task v3（Task 自体の利用に Go SDK は不要）
 - SQL Server を使う場合: Microsoft がサポートする **x86-64 Linux ホスト**。arm64（Apple Silicon 等）はエミュレーションを含めサポート対象外
 
-MariaDB / MySQL / PostgreSQL の検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。SQL Server の検証環境は下記の GitHub Actions。
+MariaDB / MySQL / PostgreSQL の検証環境: Docker 29.9.2 / Docker Compose v5.6.1 / Task 3.50.0 / macOS（arm64）。SQL Server は x64 Linux の GitHub Actions と、下記の Windows x64 環境で検証しています。
 
 ### Windows のネイティブ WSL Containers
 
-MariaDB、MySQL、PostgreSQL を [Microsoft のネイティブ WSL Containers](https://learn.microsoft.com/ja-jp/windows/wsl/wsl-container) で起動できます。Windows 側の PATH に `wslc.exe`、Go Task v3、Python 3.10 以上（`python` コマンド）を用意し、単独利用の手順と同じ `task db:*` を実行します。Windows で両方の CLI を使える場合、自動選択は Docker Compose を優先します。ネイティブ WSL Containers を指定する場合は `.env` に `DB_BACKEND=wslc` を設定してください。
+MariaDB、MySQL、PostgreSQL、SQL Server を [Microsoft のネイティブ WSL Containers](https://learn.microsoft.com/ja-jp/windows/wsl/wsl-container) で起動できます。Windows 側の PATH に `wslc.exe`、Go Task v3、Python 3.10 以上（`python` コマンド）を用意し、単独利用の手順と同じ `task db:*` を実行します。Windows で両方の CLI を使える場合、自動選択は Docker Compose を優先します。ネイティブ WSL Containers を指定する場合は `.env` に `DB_BACKEND=wslc` を設定してください。
 
 - `task db:image` で選択されたバックエンドとイメージを確認できます。レジストリから取得できない環境では、取得できる端末で用意したアーカイブを `wslc load -i <archive.tar>` で取り込み、`wslc image ls` に表示される名前を `DB_IMAGE`（DB）または `GOOSE_IMAGE`（goose）に指定できます。
 - リソースの名前には `<COMPOSE_PROJECT_NAME>-<DB_ENGINE>`（プロジェクト名の既定値は `sample-db-employee`）が付きます。DB コンテナは `-db`、ネットワークは `-net`、データボリュームは `-data` です。別の用途や設定で使う場合はプロジェクト名を分け、同時に起動する場合は公開ポートも分けてください。
-- SQL Server を共通タスクで使う場合は `DB_BACKEND=compose` を指定します。ネイティブ環境での直接実行は下記を参照してください。Windows ARM64 と Docker Desktop の WSL 統合は未検証です。
+- SQL Server を使う場合は `DB_ENGINE=sqlserver` を指定し、使用許諾に同意する場合に利用者自身が `MSSQL_ACCEPT_EULA=Y` を設定します。`DB_PASSWORD` と `DB_ROOT_PASSWORD` に SQL Server の要件を満たすパスワードを設定してください。`task db:start` がヘルスチェック後に `sqlcmd` でアプリ用の DB、ログイン、ユーザーを準備します。Windows ARM64 と Docker Desktop の WSL 統合は未検証です。
 
 2027-01-01 に Windows x64（`10.0.26300.10251`）、WSL / `wslc` `3.0.5.0`（カーネル `6.18.58.1-1`）、Go Task `3.54.0`、Python `3.13.18` で確認しました。チェックアウトは Windows の NTFS 上に置き、migration と seed を読み取り専用の `virtiofs`（`drvfs`）マウントで goose に渡しました。Docker Hub と GHCR からの直接取得はこの環境で TLS ハンドシェイクがタイムアウトしたため、上表の3 DB の digest と goose `v3.30.2` を Windows 側で取得し、`wslc load` で取り込みました。
 
 MariaDB・MySQL・PostgreSQL では、6表の件数（100 / 9 / 107 / 24 / 168 / 1,154）、日本語の氏名・部署名・役職名、孤児参照0件、従業員・部署の CRUD、外部キーによる不正な追加・削除の拒否を確認しました。さらに unseed 後の全0件、seed の再投入、rollback 6回後の6表削除、再マイグレーションと再投入、停止・再起動後のデータ保持を確認しました。
 
-#### SQL Server を `wslc` で直接実行した検証
+#### SQL Server の実行検証
 
-2027-01-01 に、上記と同じ Windows x64 / `wslc` 3.0.5.0 で SQL Server 2022 CU27 GDR1 Developer Edition（`16.0.4305.5`）を実行しました。検証したリポジトリの SHA は `bb0709736b093b4ca2eb7faef73626f493c7a470ad9727c70292afa009bc9991` です。`DB_BACKEND=wslc` の共通タスクで利用できるのは MariaDB・MySQL・PostgreSQL です。
+2027-01-01 に Windows x64 / `wslc` 3.0.5.0 で SQL Server 2022 CU27 GDR1 Developer Edition（`16.0.4305.5`）を `wslc` で直接実行しました。直接実行で検証したリポジトリの SHA は `bb0709736b093b4ca2eb7faef73626f493c7a470ad9727c70292afa009bc9991` です。
 
 - 既存 CI と同じ固定イメージ `mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04`（`sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718`）を使用しました。`wslc pull` は TLS ハンドシェイクでタイムアウトしたため、Windows 側から取得したアーカイブを `wslc load` で取り込みました。
 - 利用者本人の使用許諾への同意後、`wslc run` で専用の内部ネットワークと名前付きボリュームを使って起動しました。ホストへのポート公開なしで、別コンテナの `sqlcmd` から `employee-db:1433` に接続し、`compose/sqlserver-init.sql` で初期化しました。
 - goose `v3.30.2` のコンテナから既存の `migrations/sqlserver/` と `seeds/sqlserver/` を実行し、6表・1,562件（100 / 9 / 107 / 24 / 168 / 1,154）、日本語の氏名・部署名・役職名、外部キー7件、孤児参照0件、不正な参照を持つ行の追加拒否を確認しました。
 - 従業員・部署の CRUD と、所属履歴から参照されている場合の削除拒否を確認しました。バックアップを検証してから、unseed 後の全0件、再投入、6段階の rollback 後の対象表0件、再構築、再起動後の1,562件の保持まで確認しました。
+
+2027-01-02 に同じ固定イメージを使い、`DB_BACKEND=wslc`、`DB_ENGINE=sqlserver` で共通の8タスクを検証しました。`MSSQL_ACCEPT_EULA` が未設定または `N` の場合、`db:start` はリソースを作成する前に終了しました。起動後はループバックの公開ポートへの接続、2回目の `db:start`、6表1,562件、日本語と外部キー違反の拒否を確認しました。`db:unseed` は seed 外の従業員・部署・所属履歴を保持し、`db:rollback` 6回の後に再構築できました。停止・再起動後も seed データは保持されました。
 
 ## 構成
 
@@ -77,8 +79,8 @@ task db:status            # コンテナ状態・イメージ実体・マイグ�
 | `DB_BACKEND` | `auto` | `compose` または `wslc`。自動選択では Windows で `wslc.exe` があり `docker compose version` が失敗する場合に `wslc` を使用 |
 | `DB_ENGINE` | `mariadb` | DB 種別。`compose/<DB_ENGINE>.yaml`・`migrations/<DB_ENGINE>/`・`seeds/<DB_ENGINE>/` に対応。シェル環境変数で上書き可（例: `DB_ENGINE=postgres task db:start`） |
 | `DB_IMAGE` | 選択DBの `:latest` | DB イメージ。未設定または空なら `mariadb:latest` / `mysql:latest` / `postgres:latest` / `mcr.microsoft.com/mssql/server:latest`。再現性が必要ならタグを固定する。選択DBと異なる製品のイメージを指定しないこと |
-| `DB_NAME` / `DB_USER` | `employee` | DB 名・アプリ用ユーザー |
-| `DB_PASSWORD` | （必須） | アプリ用ユーザーのパスワード。postgres / sqlserver では接続URLに入るため `@ : / ? # % '` を含めない。sqlserver ではパスワード要件（8文字以上・3種類以上の文字種）を満たす |
+| `DB_NAME` / `DB_USER` | `employee` | DB 名・アプリ用ユーザー。sqlserver では英字またはアンダースコアで始まる英数字・アンダースコアで指定 |
+| `DB_PASSWORD` | （必須） | アプリ用ユーザーのパスワード。postgres / sqlserver では接続URLに入るため `@ : / ? # % '` を含めない。sqlserver では `$(` を含めず、パスワード要件（8文字以上・3種類以上の文字種）を満たす |
 | `DB_ROOT_PASSWORD` | mariadb / mysql / sqlserver で必須 | mariadb / mysql は root、sqlserver は SA のパスワード。postgres では未使用 |
 | `DB_HOST_BIND` / `DB_PORT` | `127.0.0.1` / DB別 | ホスト側の公開先。`DB_PORT` が空なら 3306 / 5432 / 1433 |
 | `MSSQL_ACCEPT_EULA` | （sqlserver で必須） | SQL Server の使用許諾に同意する場合に**利用者自身が** `Y` を設定する |
@@ -207,7 +209,7 @@ includes:
 - Submodule 利用: 一時ディレクトリで `git submodule add` した呼び出し元で、`${DB_ENGINE}` を展開する Compose include と Taskfile include により、同一プロジェクトの DB へ mariadb → mysql → postgres の順に start/migrate/seed し、アプリコンテナから `employee-db` へ接続できることを確認。切替後に mariadb へ戻してデータが残っていること、DB別のボリュームが別々に作られることを確認。
 - Submodule の別名配置: 一時コピーを `vendor/people-database` として追加し、親アプリの `.env` で `DB_ENGINE=mysql` を指定。親アプリの `task db:start/migrate/seed/status` で6表作成・従業員100件・給与履歴1,154件を確認。別名配置では `task db:image` のDB種別表示が `.env` と一致しない問題が見つかり、`taskfiles/db.yml` を修正して再確認した。
 - sqlserver（**2026-12-07、GitHub Actions `ubuntu-24.04` / x64 Linux**）: [実行ログ](https://github.com/OmVill0716/sample-db-employee/actions/runs/47740342597)で SQL Server 2022 CU27 GDR1 の起動と `employee-db-init`、migration 6件、seed 6件、6表の件数（100 / 9 / 107 / 24 / 168 / 1,154）、unseed 後の6表0件、rollback 6件、6表の削除を確認。隔離された使い捨ての Compose プロジェクトで実行。
-- 未検証: SQL Server の既定イメージ `:latest`、unseed 時の seed 外データ保持、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows ホストでの Task/Compose 実行。SQL Server の日本語と参照整合性は上記の `wslc` 直接実行で確認済み。Apple Silicon Mac 上の SQL Server はサポート対象外であり、実行未検証。
+- 未検証: SQL Server の既定イメージ `:latest`、postgres 17 以前のイメージ（ボリュームの位置が異なる）、Windows ホストでの Docker Compose を使った DB 実行。Apple Silicon Mac 上の SQL Server はサポート対象外であり、実行未検証。
 
 SQL Server の実行検証用に [GitHub Actions](.github/workflows/sqlserver.yml) を用意しています。リポジトリ管理者が SQL Server の EULA に同意した場合のみ、Actions のリポジトリ変数 `MSSQL_ACCEPT_EULA` を `Y` に設定してください。未設定ではジョブをスキップします。ジョブは x64 Linux の使い捨てランナーで SQL Server 2022 CU27 GDR1 を起動し、migration、seed 件数、unseed、6段階の rollback を確認します。
 
